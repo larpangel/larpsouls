@@ -1,0 +1,18 @@
+{
+    "FileVersion": 3,
+    "Version": 1,
+    "VersionName": "0.1.0",
+    "FriendlyName": "Larpsouls Camera Lab",
+    "Description": "Optional first/third-person comparison for the stock combat arena.",
+    "Category": "Gameplay",
+    "CanContainContent": false,
+    "EnabledByDefault": false,
+    "Installed": false,
+    "Modules": [
+        {
+            "Name": "LarpsoulsCameraLab",
+            "Type": "Runtime",
+            "LoadingPhase": "Default"
+        }
+    ]
+}

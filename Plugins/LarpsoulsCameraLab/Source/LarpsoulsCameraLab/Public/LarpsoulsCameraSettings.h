@@ -1,0 +1,32 @@
+#pragma once
+
+#include "CoreMinimal.h"
+#include "Engine/DeveloperSettings.h"
+#include "InputCoreTypes.h"
+#include "LarpsoulsCameraSettings.generated.h"
+
+UCLASS(Config=Game, DefaultConfig, meta=(DisplayName="Larpsouls Camera Lab"))
+class LARPSOULSCAMERALAB_API ULarpsoulsCameraSettings : public UDeveloperSettings
+{
+    GENERATED_BODY()
+
+public:
+    virtual FName GetCategoryName() const override { return FName(TEXT("Plugins")); }
+
+    UPROPERTY(Config, EditAnywhere, BlueprintReadOnly, Category="Camera Experiment")
+    bool bEnableCameraExperiment = true;
+
+    UPROPERTY(Config, EditAnywhere, BlueprintReadOnly, Category="Camera Experiment")
+    FKey ToggleKey = EKeys::V;
+
+    // Relative to the pawn root (capsule for the current mannequin).
+    UPROPERTY(Config, EditAnywhere, BlueprintReadOnly, Category="First Person")
+    FVector FirstPersonOffset = FVector(5.0, 0.0, 64.0);
+
+    UPROPERTY(Config, EditAnywhere, BlueprintReadOnly, Category="First Person", meta=(ClampMin="60.0",ClampMax="120.0"))
+    float FirstPersonFOV = 90.0f;
+
+    // Placeholder mannequin only: prevent looking from inside the head.
+    UPROPERTY(Config, EditAnywhere, BlueprintReadOnly, Category="First Person")
+    bool bHideLocalCharacterMesh = true;
+};
