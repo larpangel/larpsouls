@@ -1,6 +1,6 @@
 #include "larpsouls/technique.hpp"
 #include "larpsouls/charge_input.hpp"
-#include "larpsouls/target_and_movement.hpp"
+#include "larpsouls/evade_session.hpp"
 #include <cstdlib>
 #include <iostream>
 using namespace larpsouls::combat;
@@ -17,9 +17,11 @@ struct Scenario {
     LockTracker lock;
     SprintPreference sprint;
     Technique technique;
+    EvadeSession evade;
     int normal_requests=0,parry_requests=0,skill_starts=0,charge_cancellations=0;
     void mouse(MouseButton b,bool pressed) {
         auto event=input.edge(b,pressed,clock.now());
+        if(evade.busy(clock.now())){input.cancel(clock.now());return;}
         if(!event)return;
         switch(event->kind){
           case MouseIntent::NormalAttack: if(clock.phase()==Phase::Ready)++normal_requests;break;
@@ -32,8 +34,8 @@ struct Scenario {
           case MouseIntent::ChargeCancelled:++charge_cancellations;break;
         }
     }
-    void step(Millis n){check(clock.advance(n),"time step");}
-    void interrupt(){input.cancel(clock.now());clock.cancel();lock.clear();sprint.reset_after_input_flush();}
+    void step(Millis n){check(evade.advance(clock,n),"time step");}
+    void interrupt(){input.cancel(clock.now());clock.cancel();evade.interrupt();lock.clear();sprint.reset_after_input_flush();}
 };
 int main(){
     const auto L=MouseButton::Left,R=MouseButton::Right;
@@ -57,8 +59,13 @@ int main(){
     s.lock.update(1,{{7,450,5,false,true}});
     check(!s.lock.visible(),"observation loses visibility immediately; adapter must reject through-wall hit");
     s.step(430);check(s.clock.phase()==Phase::Ready,"recovery complete");
-    auto evade=request_evade({}, {1,1},true,true,s.clock.stamina());
-    check(evade&&s.clock.try_spend_external(evade->cost)&&s.clock.stamina()==stamina_points(68),"evade and skill share stamina");
+    s.mouse(R,true);
+    check(s.evade.edge(true,{}, {1,1},true,true,s.clock,[](const EvadeIntent&){return true;})&&s.clock.stamina()==stamina_points(68),"evade and skill share stamina");
+    s.input.cancel(s.clock.now()); // accepted evade disarms an armed tap
+    s.mouse(R,false);
+    s.mouse(R,true);s.mouse(R,false);
+    check(s.parry_requests==0,"parry suppressed during evade");
+    s.step(460);check(!s.evade.busy(s.clock.now()),"evade recovery expires");
     s.mouse(R,true);s.step(100);s.mouse(R,false);
     check(s.parry_requests==1&&s.skill_starts==1,"right-only tap independent");
     s.mouse(L,true);s.mouse(L,false);check(s.normal_requests==1,"normal attack remains separate");

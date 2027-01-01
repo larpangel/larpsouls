@@ -58,3 +58,7 @@ The target/movement model proposes Q lock selection with retention/visibility gr
 The disabled `Plugins/LarpsoulsCombatLab` contains a native Blueprint-facing bridge candidate. It deliberately does not override the template, add damage, enable itself, or claim a compiled Unreal feature. Its source links directly to these tested headers; once the compiler is upgraded, use the test sequence in Docs/COMBAT-INTEGRATION.md.
 
 Run `sh CombatLab/run-scenario-tests.sh` to exercise one combined simulated encounter (21 checks), still without Unreal or actual collision.
+
+## Reconciled directional dodge
+
+`sh CombatLab/run-evade-tests.sh` executes the contributed 46 timing checks and the shared-resource evade session checks. The one clock prevents repeats and recovery cancellation; physical acceptance precedes stamina debit. The disabled Unreal adapter captures one normalized directional input and uses CharacterMovement root motion. Actual editor input hookup, collision and game feel still require UE testing. See Docs/DODGE.md.

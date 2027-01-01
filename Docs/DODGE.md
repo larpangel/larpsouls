@@ -1,0 +1,7 @@
+# Unified directional dodge
+
+The original standalone contribution remains on `alice/dodge-lab` (4a15bd3ddfc42a1f1ef673d4b3f0f4b990621195). The integrated branch adopts its absolute dodge clock, all 46 original timing checks, and CharacterMovement constant-force root-motion concept in the existing disabled `LarpsoulsCombatLab` actor component. No second plugin or second key handler is shipped in the unified tree.
+
+The default experimental mapping is Shift + WASD for a directional evade, Shift alone for a camera-relative backstep. The preset is 350 cm, 250 ms travel and 350 ms recovery, with 14 points from the same stamina pool as sword skills. Adjust the component tuning to compare slower and shorter presets. Direction is normalized and captured once. The engine may shorten displacement when obstructed. No invulnerability. Interrupt stops motion without erasing cooldown. Evade and recovery suppress new technique/parry inputs; the game must gate normal attacks/sprint using IsEvadeBusy. Failed motion registration does not spend stamina.
+
+`sh CombatLab/run-evade-tests.sh` runs the contributed 46 checks and the unified session tests (including 1,000 randomized frame partitions). The full encounter contract is covered in `sh CombatLab/run-scenario-tests.sh`. See [integration guide](COMBAT-INTEGRATION.md) for Blueprint hookup and editor acceptance. UE wrapper remains disabled by default and not compiled or live-tested yet; preserve the baseline.

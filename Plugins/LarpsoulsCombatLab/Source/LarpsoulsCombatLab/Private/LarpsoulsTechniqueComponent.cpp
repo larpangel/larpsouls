@@ -1,8 +1,14 @@
 #include "LarpsoulsTechniqueComponent.h"
 #include "GameFramework/Actor.h"
+#include "GameFramework/Character.h"
+#include "GameFramework/CharacterMovementComponent.h"
+#include "GameFramework/PlayerController.h"
+#include "GameFramework/RootMotionSource.h"
+#include "Engine/World.h"
 #include "Modules/ModuleManager.h"
 #include "larpsouls/technique.hpp"
 #include "larpsouls/charge_input.hpp"
+#include "larpsouls/evade_session.hpp"
 
 IMPLEMENT_MODULE(FDefaultModuleImpl,LarpsoulsCombatLab)
 
@@ -10,11 +16,15 @@ using namespace larpsouls::combat;
 
 struct FLSTechniqueRuntime
 {
-    FLSTechniqueRuntime(Technique InTechnique,Rules InRules,ChargeRules InCharge)
-        : Spec(InTechnique), Clock(InRules), Input(InCharge) {}
+    FLSTechniqueRuntime(Technique InTechnique,Rules InRules,ChargeRules InCharge,EvadeRules InEvade)
+        : Spec(InTechnique), Clock(InRules), Input(InCharge), EvadeSpec(InEvade) {}
     Technique Spec;
     Timeline Clock;
     ChargeInput Input;
+    EvadeRules EvadeSpec;
+    EvadeSession Evade;
+    uint16 MotionId=0;
+    bool bExternalRegenSuspended=false;
     double FractionalMS=0;
 };
 
@@ -32,14 +42,18 @@ bool ULarpsoulsTechniqueComponent::EnableExperiment()
         stamina_points(Tuning.CostPoints),Tuning.BufferWindowMS};
     Rules Pool{stamina_points(Tuning.CapacityPoints),Tuning.RegenPointsPerSecond,Tuning.RegenDelayMS};
     ChargeRules Charge{Tuning.MinimumChargeMS,Tuning.FullChargeMS,Tuning.ParryTapMaximumMS,Tuning.bReleaseLeftOnly};
-    if(!valid(Spec)||!valid(Pool)||!valid(Charge)||Spec.cost>Pool.capacity)return false;
-    Runtime=MakeUnique<FLSTechniqueRuntime>(Spec,Pool,Charge);
+    EvadeRules Evade{Tuning.EvadeDistanceCM,Tuning.EvadeDurationMS,Tuning.EvadeRecoveryMS,
+        stamina_points(Tuning.EvadeCostPoints)};
+    if(!valid(Spec)||!valid(Pool)||!valid(Charge)||!valid(Evade)||Spec.cost>Pool.capacity||
+       Evade.cost>Pool.capacity||Evade.duration_ms<50||Evade.distance_cm<1)return false;
+    Runtime=MakeUnique<FLSTechniqueRuntime>(Spec,Pool,Charge,Evade);
     SetComponentTickEnabled(true);
     return true;
 }
 void ULarpsoulsTechniqueComponent::DisableExperiment()
 {
     if(!Runtime)return;
+    CancelEvadeMotion();
     Runtime.Reset();SetComponentTickEnabled(false);
     OnExperimentDisabled.Broadcast();
 }
@@ -59,7 +73,24 @@ void ULarpsoulsTechniqueComponent::TickComponent(float DeltaTime,ELevelTick Tick
     Runtime->FractionalMS+=ElapsedMS;
     const auto Whole=static_cast<Millis>(Runtime->FractionalMS);
     Runtime->FractionalMS-=static_cast<double>(Whole);
-    if(!Runtime->Clock.advance(Whole)){Interrupt();return;}
+    if(Runtime->MotionId)
+    {
+        const auto* Character=Cast<ACharacter>(GetOwner());
+        auto* Move=Character?Character->GetCharacterMovement():nullptr;
+        const auto* PC=Character?Cast<APlayerController>(Character->GetController()):nullptr;
+        if(!IsValid(Move)||!IsValid(PC)||!PC->IsLocalController()||PC->IsPaused()||
+           PC->IsMoveInputIgnored()||PC->GetViewTarget()!=Character||
+           !Character->InputEnabled()||!Move->IsMovingOnGround()||Character->GetCurrentMontage())
+        {
+            CancelEvadeMotion();Runtime->Evade.interrupt();
+        }
+        else if(!Move->GetRootMotionSourceByID(Runtime->MotionId).IsValid())
+        {
+            Runtime->MotionId=0;Runtime->Evade.interrupt();
+        }
+    }
+    if(!Runtime->Evade.advance(Runtime->Clock,Whole,Runtime->bExternalRegenSuspended)){Interrupt();return;}
+    if(!Runtime->Evade.active(Runtime->Clock.now()))CancelEvadeMotion();
     DrainBoundaries();
 }
 void ULarpsoulsTechniqueComponent::FeedMouseEdge(bool bLeft,bool bPressed)
@@ -67,6 +98,7 @@ void ULarpsoulsTechniqueComponent::FeedMouseEdge(bool bLeft,bool bPressed)
     if(!Runtime)return;
     const auto Now=Runtime->Clock.now();
     const auto Intent=Runtime->Input.edge(bLeft?MouseButton::Left:MouseButton::Right,bPressed,Now);
+    if(Runtime->Evade.busy(Now)){Runtime->Input.cancel(Now);return;}
     if(!Intent)return;
     switch(Intent->kind)
     {
@@ -94,6 +126,59 @@ void ULarpsoulsTechniqueComponent::FeedMouseEdge(bool bLeft,bool bPressed)
         case MouseIntent::ChargeCancelled: OnChargeCancelled.Broadcast();break;
     }
 }
+// Reconciled from the directional dodge contribution. Root motion is applied
+// once, via character movement's collision-aware path, never an actor teleport.
+bool ULarpsoulsTechniqueComponent::FeedEvadeEdge(bool bPressed,FVector2D MovementInput,bool bCanAct)
+{
+    if(!Runtime)return false;
+    auto* Character=Cast<ACharacter>(GetOwner());
+    auto* Move=Character?Character->GetCharacterMovement():nullptr;
+    auto* PC=Character?Cast<APlayerController>(Character->GetController()):nullptr;
+    const bool bGrounded=IsValid(Move)&&Move->IsMovingOnGround();
+    const bool bEligible=bCanAct&&bGrounded&&IsValid(PC)&&PC->IsLocalController()&&
+        GetWorld()&&GetWorld()->GetNetMode()==NM_Standalone&&!PC->IsPaused()&&
+        !PC->IsMoveInputIgnored()&&PC->GetViewTarget()==Character&&Character->InputEnabled()&&
+        !Character->GetCurrentMontage()&&!Move->HasRootMotionSources()&&!Runtime->MotionId&&
+        !Runtime->Input.charging();
+    const bool Started=Runtime->Evade.edge(bPressed,Runtime->EvadeSpec,{MovementInput.X,MovementInput.Y},
+        bGrounded,bEligible,Runtime->Clock,[&](const EvadeIntent& Intent)
+    {
+        // Direction is captured once from camera-yaw-relative axes.
+        const FRotator Yaw(0,PC->GetControlRotation().Yaw,0);
+        const FVector Direction=(Yaw.RotateVector(FVector::RightVector)*Intent.local_direction.x+
+            Yaw.RotateVector(FVector::ForwardVector)*Intent.local_direction.y).GetSafeNormal2D();
+        if(Direction.ContainsNaN()||Direction.IsNearlyZero())return false;
+        auto Source=MakeShared<FRootMotionSource_ConstantForce>();
+        Source->InstanceName=TEXT("LarpsoulsUnifiedEvade");
+        Source->Priority=500;
+        Source->AccumulateMode=ERootMotionAccumulateMode::Override;
+        Source->Duration=static_cast<float>(Intent.duration_ms)/1000.f;
+        Source->Force=Direction*(Intent.requested_distance_cm/Source->Duration);
+        Source->FinishVelocityParams.Mode=ERootMotionFinishVelocityMode::ClampVelocity;
+        Source->FinishVelocityParams.ClampVelocity=Move->GetMaxSpeed();
+        Runtime->MotionId=Move->ApplyRootMotionSource(Source);
+        return Runtime->MotionId!=0;
+    });
+    // Disarm pre-existing right-click tap/held input at accepted evade start.
+    if(Started)Runtime->Input.cancel(Runtime->Clock.now());
+    return Started;
+}
+
+bool ULarpsoulsTechniqueComponent::IsEvadeBusy() const
+{
+    return Runtime&&Runtime->Evade.busy(Runtime->Clock.now());
+}
+bool ULarpsoulsTechniqueComponent::IsEvadeActive() const
+{
+    return Runtime&&Runtime->Evade.active(Runtime->Clock.now());
+}
+void ULarpsoulsTechniqueComponent::CancelEvadeMotion()
+{
+    if(!Runtime||!Runtime->MotionId)return;
+    if(auto* Character=Cast<ACharacter>(GetOwner()))
+        if(auto* Move=Character->GetCharacterMovement())Move->RemoveRootMotionSourceByID(Runtime->MotionId);
+    Runtime->MotionId=0;
+}
 void ULarpsoulsTechniqueComponent::DrainBoundaries()
 {
     if(!Runtime)return;
@@ -111,6 +196,7 @@ void ULarpsoulsTechniqueComponent::Interrupt()
     if(!Runtime)return;
     const bool WasCharging=Runtime->Input.cancel(Runtime->Clock.now()).has_value();
     Runtime->Clock.cancel();
+    CancelEvadeMotion();Runtime->Evade.interrupt();
     if(WasCharging)OnChargeCancelled.Broadcast();
     DrainBoundaries();
 }
@@ -118,7 +204,7 @@ void ULarpsoulsTechniqueComponent::ResetAfterInputFlush()
 {
     if(!Runtime)return;
     Interrupt();
-    if(Runtime)Runtime->Input.reset_after_flush();
+    if(Runtime){Runtime->Input.reset_after_flush();Runtime->Evade.reset_input_after_flush();}
 }
 ELSCombatPhase ULarpsoulsTechniqueComponent::GetPhase() const
 {
@@ -139,9 +225,9 @@ bool ULarpsoulsTechniqueComponent::RegisterValidatedHit(AActor* Target)
 }
 bool ULarpsoulsTechniqueComponent::TrySpendMobilityStamina(int32 CostPoints)
 {
-    return Runtime&&Runtime->Clock.try_spend_external(stamina_points(CostPoints));
+    return Runtime&&!IsEvadeBusy()&&Runtime->Clock.try_spend_external(stamina_points(CostPoints));
 }
 void ULarpsoulsTechniqueComponent::SuspendReadyRegeneration(bool bSuspend)
 {
-    if(Runtime)Runtime->Clock.set_regeneration_suspended(bSuspend);
+    if(Runtime)Runtime->bExternalRegenSuspended=bSuspend;
 }

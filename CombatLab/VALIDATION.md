@@ -9,3 +9,6 @@ Subsequent cloud checks: 1,055 timeline checks, 30 charge-control edge checks, 2
 
 Combined scenario harness: 21 checks passed for Q targeting, Ctrl toggle, early chord cancellation without cost, full charge release, shared stamina, active-only hits, visibility loss, recovery and Shift evade intent, independent parry/normal input, and interruption cleanup. This proves the portable integration contract only; it does not execute the Unreal wrapper or actual gameplay.
 Updated target/movement and combined scenario suites also passed AddressSanitizer and UndefinedBehaviorSanitizer (leak detection disabled due the previously documented environment limitation).
+
+Dodge source reconciliation: reused the original 46 clock checks, moved the shared clock into CombatLab, tested 3,026 unified evade checks (1,000 randomized frame partitions), and updated the combined scenario to 24 checks. The separate root-motion polling plugin is not shipped in the merge; its movement concept is integrated into the single opt-in component. Root motion and Blueprint wiring are still uncompiled/untested in Unreal.
+Unified evade also passed AddressSanitizer and UndefinedBehaviorSanitizer with leak detection disabled. All previous portable settings, charge, timeline, movement and combined tests reran successfully.

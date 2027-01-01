@@ -38,6 +38,15 @@ struct FLSTechniqueTuning
     bool bReleaseLeftOnly=false;
     UPROPERTY(EditAnywhere,BlueprintReadWrite,Category="Parry",meta=(ClampMin="0"))
     int32 ParryTapMaximumMS=250;
+    // Directional evade preset, freely tunable before enabling.
+    UPROPERTY(EditAnywhere,BlueprintReadWrite,Category="Evade",meta=(ClampMin="1",ClampMax="1000",Units="cm"))
+    float EvadeDistanceCM=350.f;
+    UPROPERTY(EditAnywhere,BlueprintReadWrite,Category="Evade",meta=(ClampMin="50",ClampMax="2000"))
+    int32 EvadeDurationMS=250;
+    UPROPERTY(EditAnywhere,BlueprintReadWrite,Category="Evade",meta=(ClampMin="0",ClampMax="3000"))
+    int32 EvadeRecoveryMS=350;
+    UPROPERTY(EditAnywhere,BlueprintReadWrite,Category="Evade",meta=(ClampMin="0"))
+    int32 EvadeCostPoints=14;
     UPROPERTY(EditAnywhere,BlueprintReadWrite,Category="Stamina",meta=(ClampMin="1"))
     int32 CapacityPoints=100;
     UPROPERTY(EditAnywhere,BlueprintReadWrite,Category="Stamina",meta=(ClampMin="0"))
@@ -69,6 +78,15 @@ public:
     void DisableExperiment();
     UFUNCTION(BlueprintCallable,Category="Larpsouls|Technique")
     void FeedMouseEdge(bool bLeft,bool bPressed);
+    // Bind ONE Enhanced Input action (default Shift); X=right, Y=forward,
+    // sampled from the current movement input. bCanAct includes game-specific
+    // attack, stun, death and menu gates. No other dodge plugin or polling.
+    UFUNCTION(BlueprintCallable,Category="Larpsouls|Evade")
+    bool FeedEvadeEdge(bool bPressed,FVector2D MovementInput,bool bCanAct);
+    UFUNCTION(BlueprintPure,Category="Larpsouls|Evade")
+    bool IsEvadeBusy() const;
+    UFUNCTION(BlueprintPure,Category="Larpsouls|Evade")
+    bool IsEvadeActive() const;
     UFUNCTION(BlueprintCallable,Category="Larpsouls|Technique")
     void Interrupt();
     UFUNCTION(BlueprintCallable,Category="Larpsouls|Technique")
@@ -97,5 +115,6 @@ public:
     UPROPERTY(BlueprintAssignable,Category="Larpsouls|Events") FLSCombatSignal OnExperimentDisabled;
 private:
     void DrainBoundaries();
+    void CancelEvadeMotion();
     TUniquePtr<FLSTechniqueRuntime> Runtime;
 };
