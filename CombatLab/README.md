@@ -48,3 +48,13 @@ For example, Measured opens its active window at 280 ms, closes at 380 ms and fi
 ## What does not yet work
 
 No Unreal Blueprint, animation, collision, AI, dodge, damage handling, sound, mesh, HUD, or camera integration is implemented here. The first-/third-person camera candidate is separate and remains disabled pending the supported UE5.9 C++ toolchain. This library is an editable logic model, not a playable game build.
+
+## Additional cloud-tested pieces
+
+The optional charge input router implements Angel's approved both-buttons charge/release experiment, with instant ordinary left-click, right-first chord priority, early release cancellation, configurable charging duration and right-only parry intent. Run `sh CombatLab/run-charge-tests.sh`.
+
+The target/movement model proposes Q lock selection with retention/visibility grace, Ctrl sprint toggle, and normalized Shift evade intent rather than automatic invulnerability. All use the same editable model and shared stamina API, not a separate resource. Run `sh CombatLab/run-movement-tests.sh`.
+
+The disabled `Plugins/LarpsoulsCombatLab` contains a native Blueprint-facing bridge candidate. It deliberately does not override the template, add damage, enable itself, or claim a compiled Unreal feature. Its source links directly to these tested headers; once the compiler is upgraded, use the test sequence in Docs/COMBAT-INTEGRATION.md.
+
+Run `sh CombatLab/run-scenario-tests.sh` to exercise one combined simulated encounter (21 checks), still without Unreal or actual collision.

@@ -73,6 +73,16 @@ public:
     std::uint64_t action() const noexcept { return action_; }
     bool buffer_pending() const noexcept { return pending_.has_value(); }
 
+    // Future mobility adapter uses the same pool, never a second stamina bar.
+    // External spending is only accepted when no technique is in progress.
+    bool try_spend_external(Stamina amount) noexcept {
+        if(!configured_||phase_!=Phase::Ready||amount<0||amount>stamina_)return false;
+        stamina_-=amount;
+        if(amount>0)regen_after_=now_+rules_.regen_delay_ms;
+        return true;
+    }
+    void set_regeneration_suspended(bool suspended) noexcept { regen_suspended_=suspended; }
+
     // Input during the final configurable part of recovery may buffer ONE
     // technique. The current action's buffer window controls its own recovery.
     // Subsequent presses are rejected rather than silently replacing the queue.
@@ -181,12 +191,13 @@ private:
     void regenerate(Millis delta) {
         const auto start_at = std::max(now_, regen_after_);
         const auto end_at = now_ + delta;
-        if (end_at <= start_at || rules_.regen_per_ms == 0) return;
+        if (regen_suspended_ || end_at <= start_at || rules_.regen_per_ms == 0) return;
         const auto regen = (end_at - start_at) * rules_.regen_per_ms;
         stamina_ = std::min(rules_.capacity, stamina_ + regen);
     }
 
     bool configured_;
+    bool regen_suspended_ = false;
     Rules rules_;
     Stamina stamina_;
     Phase phase_ = Phase::Ready;

@@ -1,0 +1,101 @@
+#pragma once
+#include "CoreMinimal.h"
+#include "Components/ActorComponent.h"
+#include "LarpsoulsTechniqueComponent.generated.h"
+
+class AActor;
+struct FLSTechniqueRuntime;
+
+UENUM(BlueprintType)
+enum class ELSCombatPhase : uint8 { Ready, Windup, Active, Recovery };
+
+UENUM(BlueprintType)
+enum class ELSCombatEvent : uint8 {
+    Started, ActiveOpened, ActiveClosed, Finished, Buffered,
+    BufferExpired, BufferRejected, Cancelled
+};
+
+USTRUCT(BlueprintType)
+struct FLSTechniqueTuning
+{
+    GENERATED_BODY()
+
+    UPROPERTY(EditAnywhere,BlueprintReadWrite,Category="Technique",meta=(ClampMin="1",ClampMax="10000"))
+    int32 WindupMS=280;
+    UPROPERTY(EditAnywhere,BlueprintReadWrite,Category="Technique",meta=(ClampMin="1",ClampMax="10000"))
+    int32 ActiveMS=100;
+    UPROPERTY(EditAnywhere,BlueprintReadWrite,Category="Technique",meta=(ClampMin="1",ClampMax="10000"))
+    int32 RecoveryMS=330;
+    UPROPERTY(EditAnywhere,BlueprintReadWrite,Category="Technique",meta=(ClampMin="0"))
+    int32 CostPoints=18;
+    UPROPERTY(EditAnywhere,BlueprintReadWrite,Category="Technique",meta=(ClampMin="0"))
+    int32 BufferWindowMS=100;
+    UPROPERTY(EditAnywhere,BlueprintReadWrite,Category="Charge",meta=(ClampMin="1"))
+    int32 MinimumChargeMS=350;
+    UPROPERTY(EditAnywhere,BlueprintReadWrite,Category="Charge",meta=(ClampMin="1"))
+    int32 FullChargeMS=1200;
+    UPROPERTY(EditAnywhere,BlueprintReadWrite,Category="Charge")
+    bool bReleaseLeftOnly=false;
+    UPROPERTY(EditAnywhere,BlueprintReadWrite,Category="Parry",meta=(ClampMin="0"))
+    int32 ParryTapMaximumMS=250;
+    UPROPERTY(EditAnywhere,BlueprintReadWrite,Category="Stamina",meta=(ClampMin="1"))
+    int32 CapacityPoints=100;
+    UPROPERTY(EditAnywhere,BlueprintReadWrite,Category="Stamina",meta=(ClampMin="0"))
+    int32 RegenPointsPerSecond=20;
+    UPROPERTY(EditAnywhere,BlueprintReadWrite,Category="Stamina",meta=(ClampMin="0"))
+    int32 RegenDelayMS=300;
+};
+
+DECLARE_DYNAMIC_MULTICAST_DELEGATE(FLSCombatSignal);
+DECLARE_DYNAMIC_MULTICAST_DELEGATE_OneParam(FLSChargeSignal,float,ChargeFraction);
+DECLARE_DYNAMIC_MULTICAST_DELEGATE_TwoParams(FLSBoundarySignal,ELSCombatEvent,Kind,int64,ActionID);
+
+UCLASS(ClassGroup=(Larpsouls),meta=(BlueprintSpawnableComponent))
+class LARPSOULSCOMBATLAB_API ULarpsoulsTechniqueComponent : public UActorComponent
+{
+    GENERATED_BODY()
+public:
+    ULarpsoulsTechniqueComponent();
+    virtual ~ULarpsoulsTechniqueComponent() override;
+    virtual void TickComponent(float DeltaTime,ELevelTick TickType,FActorComponentTickFunction* TickFunction) override;
+    virtual void EndPlay(const EEndPlayReason::Type EndPlayReason) override;
+
+    UPROPERTY(EditAnywhere,BlueprintReadWrite,Category="Larpsouls|Tuning")
+    FLSTechniqueTuning Tuning;
+    // Deliberate opt-in; idle template is left unmodified.
+    UFUNCTION(BlueprintCallable,Category="Larpsouls|Technique")
+    bool EnableExperiment();
+    UFUNCTION(BlueprintCallable,Category="Larpsouls|Technique")
+    void DisableExperiment();
+    UFUNCTION(BlueprintCallable,Category="Larpsouls|Technique")
+    void FeedMouseEdge(bool bLeft,bool bPressed);
+    UFUNCTION(BlueprintCallable,Category="Larpsouls|Technique")
+    void Interrupt();
+    UFUNCTION(BlueprintCallable,Category="Larpsouls|Technique")
+    void ResetAfterInputFlush();
+    UFUNCTION(BlueprintPure,Category="Larpsouls|Technique")
+    ELSCombatPhase GetPhase() const;
+    UFUNCTION(BlueprintPure,Category="Larpsouls|Technique")
+    float GetStaminaPoints() const;
+    UFUNCTION(BlueprintPure,Category="Larpsouls|Technique")
+    float GetChargeFraction() const;
+    // Caller MUST have already validated the collision and team/target eligibility.
+    // Merely accepts one hit per valid actor in the active window. Does not deal damage.
+    UFUNCTION(BlueprintCallable,Category="Larpsouls|Technique")
+    bool RegisterValidatedHit(AActor* Target);
+    UFUNCTION(BlueprintCallable,Category="Larpsouls|Technique")
+    bool TrySpendMobilityStamina(int32 CostPoints);
+    UFUNCTION(BlueprintCallable,Category="Larpsouls|Technique")
+    void SuspendReadyRegeneration(bool bSuspend);
+
+    UPROPERTY(BlueprintAssignable,Category="Larpsouls|Events") FLSCombatSignal OnNormalAttackRequested;
+    UPROPERTY(BlueprintAssignable,Category="Larpsouls|Events") FLSCombatSignal OnParryRequested;
+    UPROPERTY(BlueprintAssignable,Category="Larpsouls|Events") FLSCombatSignal OnChargeStarted;
+    UPROPERTY(BlueprintAssignable,Category="Larpsouls|Events") FLSCombatSignal OnChargeCancelled;
+    UPROPERTY(BlueprintAssignable,Category="Larpsouls|Events") FLSChargeSignal OnSkillAccepted;
+    UPROPERTY(BlueprintAssignable,Category="Larpsouls|Events") FLSBoundarySignal OnTechniqueBoundary;
+    UPROPERTY(BlueprintAssignable,Category="Larpsouls|Events") FLSCombatSignal OnExperimentDisabled;
+private:
+    void DrainBoundaries();
+    TUniquePtr<FLSTechniqueRuntime> Runtime;
+};
