@@ -19,3 +19,7 @@ The initial project was created locally in Unreal Engine 5.9.0 using the Third P
 Use Unreal Engine 5.9.0 and Git LFS. Keep generated files (Saved, Intermediate, Binaries, DerivedDataCache) out of commits. Track Unreal packages with LFS. Use small feature branches and record editor tests in the pull request. Avoid importing unlicensed third-party sprites, models, music, game files or other assets. Any use of Epic template examples remains governed by the applicable [Unreal Engine EULA](https://www.unrealengine.com/eula/unrealengine).
 
 No playable build or assets from another game are included in this initial documentation commit.
+
+## Optional movement experiment
+
+[Directional dodge and playtest checklist](Docs/DODGE.md) — disabled pending UE compilation and arena tests.
