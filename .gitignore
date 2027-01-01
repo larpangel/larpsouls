@@ -1,0 +1,32 @@
+# Unreal generated output and local caches
+/Binaries/
+/DerivedDataCache/
+/Intermediate/
+/Saved/
+/Build/Receipts/
+**/Plugins/**/Binaries/
+**/Plugins/**/Intermediate/
+**/Plugins/**/Saved/
+.vs/
+.idea/
+*.sln
+*.vcxproj
+*.vcxproj.filters
+*.vcxproj.user
+*.suo
+*.opensdf
+*.sdf
+*.VC.db
+*.VC.opendb
+*.log
+*.pdb
+*.tmp
+.DS_Store
+Thumbs.db
+Desktop.ini
+# Local credentials/configuration
+.env
+.env.*
+!.env.example
+*.pem
+*.key
