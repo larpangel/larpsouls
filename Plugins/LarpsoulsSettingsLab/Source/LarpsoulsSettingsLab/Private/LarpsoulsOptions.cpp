@@ -1,0 +1,56 @@
+#include "LarpsoulsOptions.h"
+#include "LarpsoulsMouseMath.h"
+#include "Modules/ModuleManager.h"
+
+IMPLEMENT_MODULE(FDefaultModuleImpl,LarpsoulsSettingsLab)
+namespace {
+    larpsouls::settings::MouseProfile ToProfile(const FLSOptions& O)
+    {
+        return {O.CS2Sensitivity,static_cast<double>(O.ReferenceDPI),static_cast<double>(O.ActualDPI),
+            O.CS2Yaw,O.CS2Pitch,O.bInvertY};
+    }
+}
+
+FLSOptions ULSOptionsLibrary::LoadOptions()
+{
+    const FLSOptions& O=GetDefault<ULSOptionsStore>()->Options;
+    return IsValidOptions(O)?O:FLSOptions{};
+}
+bool ULSOptionsLibrary::IsValidOptions(const FLSOptions& O)
+{
+    return larpsouls::settings::valid(ToProfile(O)) && FMath::IsFinite(O.FOV) &&
+        O.FOV>=60.0f && O.FOV<=120.0f &&
+        (O.GraphicsProfile==ELSGraphicsProfile::Laptop||O.GraphicsProfile==ELSGraphicsProfile::Cinematic);
+}
+bool ULSOptionsLibrary::SaveOptions(const FLSOptions& O)
+{
+    if(!IsValidOptions(O))return false;
+    ULSOptionsStore* Store=GetMutableDefault<ULSOptionsStore>();
+    Store->Options=O;
+    Store->SaveConfig();
+    return true;
+}
+bool ULSOptionsLibrary::GetMouseMatch(const FLSOptions& O,float& EDPI,float& CM,float& Yaw,float& Pitch)
+{
+    EDPI=CM=Yaw=Pitch=0.0f;
+    const auto Match=larpsouls::settings::match(ToProfile(O));
+    if(!Match)return false;
+    EDPI=Match->edpi;CM=Match->cm_per_turn;Yaw=Match->yaw_deg_per_count;Pitch=Match->pitch_deg_per_count;
+    return true;
+}
+bool ULSOptionsLibrary::MapRawMouseCounts(const FLSOptions& O,FVector2D Counts,FVector2D& Degrees)
+{
+    Degrees=FVector2D::ZeroVector;
+    const auto D=larpsouls::settings::raw_rotation(ToProfile(O),Counts.X,Counts.Y);
+    if(!D)return false;
+    Degrees=FVector2D(D->yaw,D->pitch);
+    return true;
+}
+bool ULSOptionsLibrary::CalculateInputMultipliers(const FLSOptions& O,float BaseYaw,float BasePitch,FVector2D& Multipliers)
+{
+    Multipliers=FVector2D::ZeroVector;
+    const auto M=larpsouls::settings::multiplier(ToProfile(O),{BaseYaw,BasePitch});
+    if(!M)return false;
+    Multipliers=FVector2D(M->yaw,M->pitch);
+    return true;
+}

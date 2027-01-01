@@ -1,0 +1,8 @@
+{
+  "status": "experimental proposal; not wired to the stock Unreal input map",
+  "movement": {"forward":"W","back":"S","left":"A","right":"D","jump":"Space"},
+  "combat": {"normalAttack":"LeftMouse","parryTap":"RightMouse","skillChargeChord":["RightMouse","LeftMouse"],"sprintToggle":"LeftControl","evade":"LeftShift","lockOn":"Q"},
+  "camera": {"togglePerspective":"V"},
+  "menu": {"settings":"Escape"},
+  "notes": "Crouch is undecided. Right-first chord (same-frame right-first priority) preserves instant left-click normal attacks; release either button after minimum charge. Right-click alone requests experimental parry on release. All timings and binding choices remain editable."
+}

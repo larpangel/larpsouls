@@ -1,0 +1,43 @@
+#pragma once
+#include "CoreMinimal.h"
+#include "Blueprint/UserWidget.h"
+#include "Types/SlateEnums.h"
+#include "LarpsoulsOptions.h"
+#include "LarpsoulsSettingsMenu.generated.h"
+
+class USlider;
+class USpinBox;
+class UTextBlock;
+class UCheckBox;
+class UComboBoxString;
+
+UCLASS()
+class LARPSOULSSETTINGSLAB_API ULSSettingsMenu : public UUserWidget
+{
+    GENERATED_BODY()
+protected:
+    virtual TSharedRef<SWidget> RebuildWidget() override;
+    virtual void NativeConstruct() override;
+private:
+    void Refresh();
+    void RefreshMatch();
+    bool bRefreshing=false;
+    FLSOptions Draft;
+    UPROPERTY(Transient) TObjectPtr<USlider> SensSlider;
+    UPROPERTY(Transient) TObjectPtr<USpinBox> SensNumber;
+    UPROPERTY(Transient) TObjectPtr<USpinBox> RefDPI;
+    UPROPERTY(Transient) TObjectPtr<USpinBox> GameDPI;
+    UPROPERTY(Transient) TObjectPtr<USpinBox> FOVNumber;
+    UPROPERTY(Transient) TObjectPtr<UCheckBox> Invert;
+    UPROPERTY(Transient) TObjectPtr<UComboBoxString> Graphics;
+    UPROPERTY(Transient) TObjectPtr<UTextBlock> MatchReadout;
+    UPROPERTY(Transient) TObjectPtr<UTextBlock> Status;
+    UFUNCTION() void SensChanged(float V);
+    UFUNCTION() void RefDPIChanged(float V);
+    UFUNCTION() void GameDPIChanged(float V);
+    UFUNCTION() void FOVChanged(float V);
+    UFUNCTION() void InvertChanged(bool V);
+    UFUNCTION() void GraphicsChanged(FString Item,ESelectInfo::Type SelectionType);
+    UFUNCTION() void ApplyOptions();
+    UFUNCTION() void ResetOptions();
+};

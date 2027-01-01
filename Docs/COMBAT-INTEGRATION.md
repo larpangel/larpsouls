@@ -21,3 +21,12 @@ Goal: preserve Angel's creative control and compare one skill in the working Com
 ## Validation boundary
 
 The cloud run tests the integral timeline and CSV parser, not Unreal compilation or the real combat experience. Check actual rendering on the laptop and preserve its low-memory profile. Source-only commits contain no third-party art or engine packages; the real project and LFS binaries remain local until approved, cost-safe synchronization.
+
+## Angel's chosen input experiment (1 Jan 2027)
+
+- Hold right first (or press both in the same sampled instant; deliver the right edge first), then hold left to begin charging the glowing sword skill. Release either button at or after the minimum duration to request execution. Initial experiment: minimum 350 ms, full 1200 ms. Charge is capped at full, waits for release, and does not apply damage itself. Too-early release cancels; no second cast from the other key's release. Hold duration, left-release-only alternative and parry tap limit are editable.
+- LMB first fires the ordinary attack immediately; later RMB in that same hold does not retroactively turn it into a second skill. This deliberately avoids a left-click delay. We should playtest whether right-first is intuitive before changing it.
+- Right-click alone tentatively requests a parry on release after a short tap (250 ms initial maximum), because a press cannot know whether it will become a charge chord. This is a design option, not confirmed parry timing or an invulnerability window. A chord suppresses parry, including on cancellation. If parry-on-press feels necessary, design a mutually exclusive game state before changing the router.
+- Ctrl toggles sprint, Shift requests evade/roll, Q requests lock-on, V toggles view, Escape opens/closes settings; crouch still undecided. Do not modify combat maps until existing key conflicts are checked.
+- The new pure C++ ChargeInput router validates edge order, ignores repeats, rejects backwards timestamps, cancels on explicit interruption and requires release/reset before rearming. It emits an intent, not executed damage, parries, stamina deductions, or movement. Gate the intent against the real timeline/valid player state, charge stamina only when skill execution is accepted, and flush held keys on focus/menu/death.
+- `sh CombatLab/run-charge-tests.sh` passed 30 edge checks (minimum/full charge, both releases, early cancel, right tap, left-first, focus reset, duplicate/invalid edge protection). Unreal adapter and actual player feel still untested.

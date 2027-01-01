@@ -1,0 +1,31 @@
+const fs=require('node:fs');
+const vm=require('node:vm');
+const assert=require('node:assert/strict');
+const path=require('node:path');
+const dir=path.join(__dirname,'..');
+const html=fs.readFileSync(path.join(dir,'settings.html'),'utf8');
+const elements=new Map();
+for(const match of html.matchAll(/\bid="([^"]+)"/g)){
+  elements.set(match[1],{_value:'',_text:'',get value(){return this._value},set value(v){this._value=String(v)},get textContent(){return this._text},set textContent(v){this._text=String(v)},checked:false,hidden:false,disabled:false,listeners:{},addEventListener(name,fn){this.listeners[name]=fn}});
+}
+const el=id=>elements.get(id);
+const storage=new Map();
+const context=vm.createContext({document:{getElementById:el},localStorage:{getItem:key=>storage.get(key),setItem:(key,val)=>storage.set(key,val)},console});
+vm.runInContext(fs.readFileSync(path.join(dir,'calculator.js'),'utf8'),context);
+vm.runInContext(html.match(/<script>\s*([\s\S]*?)<\/script>/)[1],context);
+assert.equal(el('cm').textContent,'51.95');
+assert.equal(el('edpi').textContent,'800');
+el('sensSlider').value='2';el('sensSlider').listeners.input();
+assert.equal(el('sensitivity').value,'2');assert.equal(el('cm').textContent,'25.98');
+el('referenceDpi').value='400';el('referenceDpi').listeners.input();
+assert.equal(el('cm').textContent,'51.95');
+el('fovSlider').value='110';el('fovSlider').listeners.input();
+assert.equal(el('cm').textContent,'51.95');
+el('apply').listeners.click();assert.equal(JSON.parse(storage.get('larpsouls_options_draft')).sensitivity,2);
+el('reset').listeners.click();assert.equal(el('sensitivity').value,'1');assert.equal(JSON.parse(storage.get('larpsouls_options_draft')).sensitivity,2);
+el('sensitivity').value='0';el('sensitivity').listeners.input();assert.equal(el('apply').disabled,true);
+el('apply').listeners.click();assert.equal(JSON.parse(storage.get('larpsouls_options_draft')).sensitivity,2);
+el('reset').listeners.click();el('calibrated').checked=true;el('calibrated').listeners.change();
+assert.equal(el('calibration').hidden,false);assert.match(el('engineFactor').textContent,/0\.022000/);
+el('invertY').checked=true;el('invertY').listeners.change();assert.match(el('engineFactor').textContent,/-0\.022000/);
+console.log('PASS: settings menu event model, slider/numeric sync, DPI equivalence, FOV independence, reset/apply, invalid rejection and inversion');
