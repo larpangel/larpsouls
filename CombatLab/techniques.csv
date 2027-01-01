@@ -1,0 +1,4 @@
+name,windup_ms,active_ms,recovery_ms,cost_points,buffer_window_ms
+Glasswake_Swift,180,90,240,12,80
+Glasswake_Measured,280,100,330,18,100
+Glasswake_Heavy,420,140,510,25,100
