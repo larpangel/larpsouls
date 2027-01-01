@@ -1,0 +1,15 @@
+# Placeholder material slots
+newmtl M_LS_Blade
+Kd .50 .56 .61
+Ks .70 .70 .70
+Ns 68
+
+newmtl M_LS_Fittings
+Kd .24 .23 .18
+Ks .45 .45 .45
+Ns 30
+
+newmtl M_LS_Grip
+Kd .09 .085 .075
+Ks .06 .06 .06
+Ns 8
