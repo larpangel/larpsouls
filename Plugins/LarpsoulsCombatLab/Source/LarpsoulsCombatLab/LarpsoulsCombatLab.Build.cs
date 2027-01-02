@@ -6,7 +6,7 @@ public class LarpsoulsCombatLab : ModuleRules
     {
         PCHUsage = PCHUsageMode.UseExplicitOrSharedPCHs;
         PublicDependencyModuleNames.AddRange(new[] { "Core", "CoreUObject", "Engine", "InputCore", "EnhancedInput", "DeveloperSettings", "ProceduralMeshComponent" });
-        PrivateDependencyModuleNames.AddRange(new[] { "LarpsoulsSettingsLab", "UMG", "Slate", "SlateCore" });
+        PrivateDependencyModuleNames.AddRange(new[] { "LarpsoulsSettingsLab", "UMG", "Slate", "SlateCore", "AIModule" });
         // Use the same model compiled by the portable cloud tests, no duplicate implementation.
         PrivateIncludePaths.Add(Path.GetFullPath(Path.Combine(ModuleDirectory,"..","..","..","..","CombatLab","include")));
     }
