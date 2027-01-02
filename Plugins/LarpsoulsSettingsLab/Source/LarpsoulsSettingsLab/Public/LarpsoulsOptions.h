@@ -56,6 +56,16 @@ struct FLSOptions
     UPROPERTY(EditAnywhere, BlueprintReadWrite, Category="Experimental",meta=(ClampMin="60",ClampMax="600"))
     int32 HitReactionMS = 180;
     UPROPERTY(EditAnywhere, BlueprintReadWrite, Category="Experimental")
+    int32 DashDistanceCM = 350;
+    UPROPERTY(EditAnywhere, BlueprintReadWrite, Category="Experimental")
+    int32 DashStaminaCost = 14;
+    UPROPERTY(EditAnywhere, BlueprintReadWrite, Category="Experimental")
+    float MovementSpeedMultiplier = 1.f;
+    UPROPERTY(EditAnywhere, BlueprintReadWrite, Category="Experimental")
+    float SprintMultiplier = 1.5f;
+    UPROPERTY(EditAnywhere, BlueprintReadWrite, Category="Experimental")
+    int32 SprintStaminaPerSecond = 10;
+    UPROPERTY(EditAnywhere, BlueprintReadWrite, Category="Experimental")
     float SwordReachMultiplier = 1.2f;
     UPROPERTY(EditAnywhere, BlueprintReadWrite, Category="Experimental")
     float SwordHitboxRadiusCM = 6.5f;

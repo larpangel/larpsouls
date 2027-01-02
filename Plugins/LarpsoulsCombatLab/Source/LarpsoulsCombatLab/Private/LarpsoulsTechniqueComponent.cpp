@@ -202,7 +202,13 @@ bool ULarpsoulsTechniqueComponent::FeedEvadeEdge(bool bPressed,FVector2D Movemen
         !PC->IsMoveInputIgnored()&&PC->GetViewTarget()==Character&&Character->InputEnabled()&&
         (!Character->GetCurrentMontage()||Character->GetCurrentMontage()==MobilityExemptMontage.Get())&&!Move->HasRootMotionSources()&&!Runtime->MotionId&&
         !Runtime->Input.charging();
-    const bool Started=Runtime->Evade.edge(bPressed,Runtime->EvadeSpec,{MovementInput.X,MovementInput.Y},
+    // Copy the current preference for each new intent; in-flight root motion
+    // and the existing recovery timeline remain unchanged.
+    auto EvadeSpec=Runtime->EvadeSpec;
+    const auto Options=ULSOptionsLibrary::LoadOptions();
+    EvadeSpec.distance_cm=Options.DashDistanceCM;
+    EvadeSpec.cost=stamina_points(Options.DashStaminaCost);
+    const bool Started=Runtime->Evade.edge(bPressed,EvadeSpec,{MovementInput.X,MovementInput.Y},
         bGrounded,bEligible,Runtime->Clock,[&](const EvadeIntent& Intent)
     {
         // Direction is captured once from camera-yaw-relative axes.
@@ -219,6 +225,8 @@ bool ULarpsoulsTechniqueComponent::FeedEvadeEdge(bool bPressed,FVector2D Movemen
         Source->FinishVelocityParams.Mode=ERootMotionFinishVelocityMode::ClampVelocity;
         Source->FinishVelocityParams.ClampVelocity=Move->GetMaxSpeed();
         Runtime->MotionId=Move->ApplyRootMotionSource(Source);
+        if(Runtime->MotionId)
+            UE_LOG(LogTemp,Log,TEXT("LSMovement: dash requested %.0f cm, %lld ms, stamina %.1f"),Intent.requested_distance_cm,static_cast<long long>(Intent.duration_ms),double(Intent.cost)/1000.);
         return Runtime->MotionId!=0;
     });
     // Disarm pre-existing right-click tap/held input at accepted evade start.

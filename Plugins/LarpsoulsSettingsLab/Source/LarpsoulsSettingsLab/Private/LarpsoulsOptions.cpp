@@ -25,6 +25,11 @@ bool ULSOptionsLibrary::IsValidOptions(const FLSOptions& O)
         O.FOV>=60.0f && O.FOV<=120.0f &&
         (O.MaxFPS==0||(O.MaxFPS>=20&&O.MaxFPS<=500))&&
         O.HitReactionMS>=60&&O.HitReactionMS<=600&&
+        O.DashDistanceCM>=100&&O.DashDistanceCM<=700&&
+        O.DashStaminaCost>=0&&O.DashStaminaCost<=40&&
+        FMath::IsFinite(O.MovementSpeedMultiplier)&&O.MovementSpeedMultiplier>=.5f&&O.MovementSpeedMultiplier<=2.f&&
+        FMath::IsFinite(O.SprintMultiplier)&&O.SprintMultiplier>=1.f&&O.SprintMultiplier<=2.5f&&
+        O.SprintStaminaPerSecond>=0&&O.SprintStaminaPerSecond<=40&&
         FMath::IsFinite(O.SwordReachMultiplier)&&O.SwordReachMultiplier>=.8f&&O.SwordReachMultiplier<=1.6f&&
         FMath::IsFinite(O.SwordHitboxRadiusCM)&&O.SwordHitboxRadiusCM>=3.f&&O.SwordHitboxRadiusCM<=15.f&&
         FMath::IsFinite(O.HealthRegenPerSecond)&&O.HealthRegenPerSecond>=0.f&&O.HealthRegenPerSecond<=2.f&&

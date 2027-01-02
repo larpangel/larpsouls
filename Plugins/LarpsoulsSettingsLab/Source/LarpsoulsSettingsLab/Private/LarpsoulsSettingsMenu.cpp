@@ -99,6 +99,18 @@ TSharedRef<SWidget> ULSSettingsMenu::RebuildWidget()
         AddRow(WidgetTree,Box,TEXT("Sword reach (1 = original)"),SwordReach);
         AddRow(WidgetTree,Box,TEXT("Sword hitbox radius (cm)"),SwordRadius);
         Add(Box,Label(WidgetTree,TEXT("Both player and armed enemies. Defaults 1.20 and 6.5 cm; originals 1.00 and 5 cm. Next swing."),13,Muted));
+        Add(Box,Label(WidgetTree,TEXT("EXPERIMENTAL / MOVEMENT"),13,Muted));
+        MovementSpeed=Number(WidgetTree,.5f,2.f,.05f);
+        SprintSpeed=Number(WidgetTree,1.f,2.5f,.05f);
+        SprintCost=Number(WidgetTree,0.f,40.f,1.f);
+        DashDistance=Number(WidgetTree,100.f,700.f,25.f);
+        DashCost=Number(WidgetTree,0.f,40.f,1.f);
+        AddRow(WidgetTree,Box,TEXT("Movement speed multiplier"),MovementSpeed);
+        AddRow(WidgetTree,Box,TEXT("Sprint multiplier"),SprintSpeed);
+        AddRow(WidgetTree,Box,TEXT("Sprint stamina / second"),SprintCost);
+        AddRow(WidgetTree,Box,TEXT("Dash distance (cm)"),DashDistance);
+        AddRow(WidgetTree,Box,TEXT("Dash stamina cost"),DashCost);
+        Add(Box,Label(WidgetTree,TEXT("Defaults: walk 1x, sprint 1.5x, 10 stamina/s, dash 350 cm and 14 stamina. Applies next movement/dash; walls still block dashes."),13,Muted));
         Add(Box,Label(WidgetTree,TEXT("EXPERIMENTAL / VITALS"),13,Muted));
         HealthRegen=Number(WidgetTree,0.f,2.f,.05f);
         HealthDelay=Number(WidgetTree,0.f,15.f,.5f);
@@ -179,6 +191,11 @@ TSharedRef<SWidget> ULSSettingsMenu::RebuildWidget()
         SkillFullCharge->OnValueChanged.AddDynamic(this,&ULSSettingsMenu::SkillFullChargeChanged);
         FPSLimit->OnValueChanged.AddDynamic(this,&ULSSettingsMenu::FPSLimitChanged);
         HitReaction->OnValueChanged.AddDynamic(this,&ULSSettingsMenu::HitReactionChanged);
+        DashDistance->OnValueChanged.AddDynamic(this,&ULSSettingsMenu::DashDistanceChanged);
+        DashCost->OnValueChanged.AddDynamic(this,&ULSSettingsMenu::DashCostChanged);
+        MovementSpeed->OnValueChanged.AddDynamic(this,&ULSSettingsMenu::MovementSpeedChanged);
+        SprintSpeed->OnValueChanged.AddDynamic(this,&ULSSettingsMenu::SprintSpeedChanged);
+        SprintCost->OnValueChanged.AddDynamic(this,&ULSSettingsMenu::SprintCostChanged);
         SwordReach->OnValueChanged.AddDynamic(this,&ULSSettingsMenu::SwordReachChanged);
         SwordRadius->OnValueChanged.AddDynamic(this,&ULSSettingsMenu::SwordRadiusChanged);
         HealthRegen->OnValueChanged.AddDynamic(this,&ULSSettingsMenu::HealthRegenChanged);
@@ -196,7 +213,7 @@ void ULSSettingsMenu::NativeConstruct()
 }
 void ULSSettingsMenu::Refresh()
 {
-    if(!SensSlider||!SensNumber||!RefDPI||!GameDPI||!Invert||!FOVNumber||!Graphics||!ImpactIntensity||!ImpactDuration||!ImpactSurfaces||!FPPSwordSize||!FPPSwordMotion||!FPPSwordRight||!FPPSwordDown||!SwordSwingVolume||!SwordImpactVolume||!SwordChargeVolume||!ChargeControls||!HudLength||!ParryWindow||!ParrySlider||!ParryStun||!ParryFeedback||!SkillMinCharge||!SkillFullCharge||!FPSLimit||!HitReaction||!SwordReach||!SwordRadius||!HealthRegen||!HealthDelay)return;
+    if(!SensSlider||!SensNumber||!RefDPI||!GameDPI||!Invert||!FOVNumber||!Graphics||!ImpactIntensity||!ImpactDuration||!ImpactSurfaces||!FPPSwordSize||!FPPSwordMotion||!FPPSwordRight||!FPPSwordDown||!SwordSwingVolume||!SwordImpactVolume||!SwordChargeVolume||!ChargeControls||!HudLength||!ParryWindow||!ParrySlider||!ParryStun||!ParryFeedback||!SkillMinCharge||!SkillFullCharge||!FPSLimit||!HitReaction||!SwordReach||!SwordRadius||!HealthRegen||!HealthDelay||!DashDistance||!DashCost||!MovementSpeed||!SprintSpeed||!SprintCost)return;
     bRefreshing=true;
     SensSlider->SetValue(FMath::Min(10.f,Draft.CS2Sensitivity));SensNumber->SetValue(Draft.CS2Sensitivity);
     RefDPI->SetValue(Draft.ReferenceDPI);GameDPI->SetValue(Draft.ActualDPI);
@@ -210,6 +227,8 @@ void ULSSettingsMenu::Refresh()
     ParryStun->SetValue(Draft.ParryStunMS);ParryFeedback->SetValue(Draft.ParryFeedbackIntensity);
     SkillMinCharge->SetValue(Draft.SkillMinimumChargeMS);SkillFullCharge->SetValue(Draft.SkillFullChargeMS);
     FPSLimit->SetValue(Draft.MaxFPS);HitReaction->SetValue(Draft.HitReactionMS);
+    DashDistance->SetValue(Draft.DashDistanceCM);DashCost->SetValue(Draft.DashStaminaCost);
+    MovementSpeed->SetValue(Draft.MovementSpeedMultiplier);SprintSpeed->SetValue(Draft.SprintMultiplier);SprintCost->SetValue(Draft.SprintStaminaPerSecond);
     SwordReach->SetValue(Draft.SwordReachMultiplier);SwordRadius->SetValue(Draft.SwordHitboxRadiusCM);
     HealthRegen->SetValue(Draft.HealthRegenPerSecond);HealthDelay->SetValue(Draft.HealthRegenDelaySeconds);
     Graphics->SetSelectedOption(Draft.GraphicsProfile==ELSGraphicsProfile::Laptop?TEXT("Laptop"):TEXT("Cinematic"));
@@ -241,6 +260,11 @@ void ULSSettingsMenu::HudLengthChanged(float V){if(!bRefreshing&&FMath::IsFinite
 void ULSSettingsMenu::ParryWindowChanged(float V){if(!bRefreshing&&FMath::IsFinite(V)){Draft.ParryWindowMS=FMath::RoundToInt(FMath::Clamp(V,60.f,400.f));bRefreshing=true;ParryWindow->SetValue(Draft.ParryWindowMS);ParrySlider->SetValue(Draft.ParryWindowMS);bRefreshing=false;}}
 void ULSSettingsMenu::ParryStunChanged(float V){if(!bRefreshing&&FMath::IsFinite(V))Draft.ParryStunMS=FMath::RoundToInt(FMath::Clamp(V,200.f,2000.f));}
 void ULSSettingsMenu::ParryFeedbackChanged(float V){if(!bRefreshing&&FMath::IsFinite(V))Draft.ParryFeedbackIntensity=FMath::Clamp(V,0.f,1.5f);}
+void ULSSettingsMenu::DashDistanceChanged(float V){if(!bRefreshing&&FMath::IsFinite(V))Draft.DashDistanceCM=FMath::RoundToInt(FMath::Clamp(V,100.f,700.f));}
+void ULSSettingsMenu::DashCostChanged(float V){if(!bRefreshing&&FMath::IsFinite(V))Draft.DashStaminaCost=FMath::RoundToInt(FMath::Clamp(V,0.f,40.f));}
+void ULSSettingsMenu::MovementSpeedChanged(float V){if(!bRefreshing&&FMath::IsFinite(V))Draft.MovementSpeedMultiplier=FMath::Clamp(V,.5f,2.f);}
+void ULSSettingsMenu::SprintSpeedChanged(float V){if(!bRefreshing&&FMath::IsFinite(V))Draft.SprintMultiplier=FMath::Clamp(V,1.f,2.5f);}
+void ULSSettingsMenu::SprintCostChanged(float V){if(!bRefreshing&&FMath::IsFinite(V))Draft.SprintStaminaPerSecond=FMath::RoundToInt(FMath::Clamp(V,0.f,40.f));}
 void ULSSettingsMenu::SkillMinChargeChanged(float V)
 {
     if(bRefreshing||!FMath::IsFinite(V))return;

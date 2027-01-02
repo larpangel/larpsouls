@@ -258,7 +258,9 @@ struct FLSArenaRuntime
     TArray<FMouseEdge> Mouse;
     ELSChargeInputMode ChargeMode=ELSChargeInputMode::HoldLMB;
     bool bChargeRearm=true,bChargeCancelPending=false;
-    float BaseSpeed=0.f,OurSpeed=0.f,SpendSeconds=0.f;
+    float BaseSpeed=0.f,OurSpeed=0.f;
+    double SprintCostRemainder=0.;
+    bool bSpeedOwned=false;
     double LockRemainder=0.0;
     bool bSprintActive=false,bInputsBlocked=false,bNormalHeld=false;
     bool bCharging=false,bSkillSwing=false,bSwordV5=false,bAlternateNext=false;
@@ -514,21 +516,26 @@ void ULSArenaBridge::UpdateSprint(float DeltaTime)
     const bool Moving=!MovementAxes().IsNearlyZero();
     const bool bSlashing=State->AttackMontage.IsValid();
     const bool bAllowed=AliveAndControlled()&&!Technique->IsEvadeBusy()&&!Bool(Pawn.Get(),TEXT("isattacking"))&&!Bool(Pawn.Get(),TEXT("ischargingattack"));
-    bool Active=State->Sprint.active(Moving,M->IsMovingOnGround(),bAllowed,Technique->GetStaminaPoints()>=1.f);
-    if(Active&&!bSlashing)
+    const auto Options=ULSOptionsLibrary::LoadOptions();
+    bool Active=State->Sprint.active(Moving,M->IsMovingOnGround(),bAllowed,
+        Options.SprintStaminaPerSecond==0||Technique->GetStaminaPoints()>=1.f);
+    if(Options.SprintStaminaPerSecond==0)State->SprintCostRemainder=0.;
+    if(Active&&!bSlashing&&Options.SprintStaminaPerSecond>0&&FMath::IsFinite(DeltaTime)&&DeltaTime>=0.f)
     {
-        State->SpendSeconds+=DeltaTime;
-        while(State->SpendSeconds>=0.1f)
-        {State->SpendSeconds-=0.1f;if(!Technique->TrySpendMobilityStamina(1)){Active=false;break;}}
+        State->SprintCostRemainder+=double(DeltaTime)*Options.SprintStaminaPerSecond;
+        const int32 Due=FMath::FloorToInt(State->SprintCostRemainder);
+        State->SprintCostRemainder-=Due;
+        if(Due>0&&!Technique->TrySpendMobilityStamina(Due))Active=false;
     }
-    else State->SpendSeconds=0.f;
     Technique->SuspendReadyRegeneration(Active);
-    if(Active)
-    {
-        if(!State->bSprintActive||!FMath::IsNearlyEqual(M->MaxWalkSpeed,State->OurSpeed))State->BaseSpeed=M->MaxWalkSpeed;
-        State->OurSpeed=State->BaseSpeed*1.5f*(bSlashing?GetDefault<ULSWeaponVisualSettings>()->AttackSprintMultiplier:1.f);M->MaxWalkSpeed=State->OurSpeed;
-    }
-    else if(State->bSprintActive&&FMath::IsNearlyEqual(M->MaxWalkSpeed,State->OurSpeed))M->MaxWalkSpeed=State->BaseSpeed;
+    // Retain the unscaled template/ability speed. Never multiply our own
+    // previous output, and respect external speed changes on the next tick.
+    if(!State->bSpeedOwned||!FMath::IsNearlyEqual(M->MaxWalkSpeed,State->OurSpeed))
+        State->BaseSpeed=M->MaxWalkSpeed;
+    const float NewSpeed=State->BaseSpeed*Options.MovementSpeedMultiplier*
+        (Active?Options.SprintMultiplier*(bSlashing?GetDefault<ULSWeaponVisualSettings>()->AttackSprintMultiplier:1.f):1.f);
+    State->OurSpeed=NewSpeed;State->bSpeedOwned=true;
+    M->MaxWalkSpeed=NewSpeed;
     if(State->bSprintActive!=Active)Hint(Active?TEXT("Sprint active"):TEXT("Sprint inactive"));
     State->bSprintActive=Active;
 }
@@ -678,6 +685,9 @@ void ULSArenaBridge::Detach()
     if(PostActorTickHandle.IsValid()){FWorldDelegates::OnWorldPostActorTick.Remove(PostActorTickHandle);PostActorTickHandle.Reset();}
     if(State)ULSArenaHud::Stop(State->ArenaHud);
     if(State)ClearInputs();
+    if(State&&State->bSpeedOwned&&Pawn.IsValid())
+        if(auto* M=Pawn->GetCharacterMovement();M&&FMath::IsNearlyEqual(M->MaxWalkSpeed,State->OurSpeed))
+            M->MaxWalkSpeed=State->BaseSpeed;
     if(State&&State->bSwordV5&&Pawn.IsValid()&&Pawn->GetMesh()&&Cast<ULSSwordAnimInstance>(Pawn->GetMesh()->GetAnimInstance()))
         Pawn->GetMesh()->SetAnimInstanceClass(State->PreviousAnimClass.Get());
     if(LocalInput.IsValid()&&Context)LocalInput->RemoveMappingContext(Context);

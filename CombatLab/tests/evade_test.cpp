@@ -44,6 +44,22 @@ int main(){
     Timeline poor(Rules{stamina_points(13),0,300}); EvadeSession noMoney;
     check(!noMoney.edge(true,rules,{1,0},true,true,poor,apply)&&poor.stamina()==stamina_points(13),"insufficient stamina");
 
+    // Adjustable dash distance/cost must preserve direction, timing and cooldown.
+    for(int cm=100;cm<=700;++cm)for(int cost: {0,14,40}){
+        Timeline a; EvadeSession x;
+        EvadeRules tuned{double(cm),250,350,stamina_points(cost)};
+        check(x.edge(true,tuned,{1,1},true,true,a,[&](const EvadeIntent& i){
+            return i.requested_distance_cm==cm&&i.cost==stamina_points(cost)&&
+                i.duration_ms==250&&std::abs(std::hypot(i.local_direction.x,i.local_direction.y)-1.)<1e-12;
+        }),"adjustable dash captured");
+        check(a.stamina()==stamina_points(100-cost),"adjusted cost debited once");
+        x.edge(false,tuned,{0,0},true,true,a,apply);
+        tuned.distance_cm=700;
+        check(!x.edge(true,tuned,{1,0},true,true,a,apply),"changed preference cannot restart active dash");
+        check(x.advance(a,250)&&x.recovering(a.now()),"same active duration");
+        check(x.advance(a,350)&&!x.busy(a.now()),"same recovery duration");
+    }
+
     // Chunk invariance including crossing cooldown/regen boundaries.
     std::mt19937 rng(12345);
     for(int i=0;i<1000;++i){
