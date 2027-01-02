@@ -1,7 +1,9 @@
 #include "LarpsoulsCameraSubsystem.h"
 #include "LarpsoulsCameraSettings.h"
+#include "LSCameraFramingMath.h"
 #include "Camera/CameraComponent.h"
 #include "Components/SkeletalMeshComponent.h"
+#include "Components/CapsuleComponent.h"
 #include "Engine/World.h"
 #include "GameFramework/Character.h"
 #include "GameFramework/PlayerController.h"
@@ -76,12 +78,32 @@ bool ULarpsoulsCameraSubsystem::BeginFirstPerson(APlayerController* PC)
     if (!ActiveCamera) { return false; }
 
     const auto* Settings = GetDefault<ULarpsoulsCameraSettings>();
-    if (Settings->FirstPersonOffset.ContainsNaN() || !FMath::IsFinite(Settings->FirstPersonFOV)) { return false; }
+    if (Settings->FirstPersonOffset.ContainsNaN() || !FMath::IsFinite(Settings->FirstPersonFOV) ||
+        !FMath::IsFinite(Settings->FirstPersonPullbackCm)) { return false; }
+
+    // Keep the eye anchored to the capsule rather than the animated head so
+    // locomotion/attack pose changes cannot shake or rotate the precision view.
+    double CapsuleRadius = 0.0;
+    double CapsuleHalfHeight = 0.0;
+    if (const ACharacter* Character = Cast<ACharacter>(Pawn))
+    {
+        if (const UCapsuleComponent* Capsule = Character->GetCapsuleComponent();
+            Capsule && Pawn->GetRootComponent() == Capsule)
+        {
+            CapsuleRadius = Capsule->GetUnscaledCapsuleRadius();
+            CapsuleHalfHeight = Capsule->GetUnscaledCapsuleHalfHeight();
+        }
+    }
+    const FVector BaseOffset = Settings->FirstPersonOffset.GetClampedToMaxSize(200.0);
+    const auto FramedOffset = LS::CameraFraming::ComputeEyeOffset(
+        {BaseOffset.X, BaseOffset.Y, BaseOffset.Z}, Settings->FirstPersonPullbackCm,
+        CapsuleRadius, CapsuleHalfHeight);
+    const FVector EyeOffset(FramedOffset.X, FramedOffset.Y, FramedOffset.Z);
     UCameraComponent* NewCamera = NewObject<UCameraComponent>(Pawn);
     if (!IsValid(NewCamera)) { return false; }
     NewCamera->SetAutoActivate(false);
     NewCamera->SetupAttachment(Pawn->GetRootComponent());
-    NewCamera->SetRelativeLocation(Settings->FirstPersonOffset.GetClampedToMaxSize(200.0));
+    NewCamera->SetRelativeLocation(EyeOffset);
     NewCamera->SetRelativeRotation(FRotator::ZeroRotator);
     NewCamera->bUsePawnControlRotation = true;
     NewCamera->SetFieldOfView(FMath::Clamp(Settings->FirstPersonFOV, 60.0f, 120.0f));
@@ -113,7 +135,8 @@ bool ULarpsoulsCameraSubsystem::BeginFirstPerson(APlayerController* PC)
             }
         }
     }
-    UE_LOG(LogLarpsoulsCamera, Log, TEXT("Camera experiment: first person"));
+    UE_LOG(LogLarpsoulsCamera, Log, TEXT("Camera experiment: first person (eye %s, FOV %.1f)"),
+        *EyeOffset.ToCompactString(), NewCamera->FieldOfView);
     return true;
 }
 

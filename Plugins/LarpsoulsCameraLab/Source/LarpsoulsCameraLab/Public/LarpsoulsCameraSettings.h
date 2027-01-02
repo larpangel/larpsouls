@@ -23,6 +23,11 @@ public:
     UPROPERTY(Config, EditAnywhere, BlueprintReadOnly, Category="First Person")
     FVector FirstPersonOffset = FVector(15.0, 0.0, 64.0);
 
+    // Independent backward framing adjustment along the pawn root's forward axis.
+    // 0 restores the previous placement; positive values keep a capsule inset when available.
+    UPROPERTY(Config, EditAnywhere, BlueprintReadOnly, Category="First Person", meta=(ClampMin="0.0",ClampMax="30.0",Units="cm"))
+    float FirstPersonPullbackCm = 18.0f;
+
     UPROPERTY(Config, EditAnywhere, BlueprintReadOnly, Category="First Person", meta=(ClampMin="60.0",ClampMax="120.0"))
     float FirstPersonFOV = 90.0f;
 
