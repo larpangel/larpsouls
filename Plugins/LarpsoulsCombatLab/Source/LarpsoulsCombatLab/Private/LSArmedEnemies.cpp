@@ -1,12 +1,13 @@
 #include "LSArmedEnemies.h"
 #include "LSBladeArc.h"
+#include "DrawDebugHelpers.h"
 #include "LSHitReaction.h"
 #include "LSArenaBridge.h"
 #include "LSSwordAnimInstance.h"
 #include "LSWeaponVisualSettings.h"
 #include "larpsouls/armed_enemy.hpp"
 #include "larpsouls/enemy_reflex.hpp"
-#include "larpsouls/steel_pair.hpp"
+#include "larpsouls/tapered_steel.hpp"
 #include "HAL/IConsoleManager.h"
 #include "larpsouls/arena_boss.hpp"
 #include "LarpsoulsOptions.h"
@@ -68,6 +69,8 @@ struct FLSArmedBot
 namespace LSArmed
 {
 using namespace larpsouls::enemy;
+static TAutoConsoleVariable<int32> Taper(TEXT("ls.TaperedSteel"),1,
+    TEXT("1 uses the test sword diamond profile on steel contacts, 0 uses round blades."));
 static TAutoConsoleVariable<int32> Clashes(TEXT("ls.SteelClash"),1,
     TEXT("0 disables attack clashes, 1 enables, 2 adds a contact log. Guards are independent."));
 static TAutoConsoleVariable<int32> GuardDelay(TEXT("ls.EnemyGuardMS"),55,
@@ -704,6 +707,14 @@ void ULSArmedEnemies::FindSteel(ACharacter* Player,uint64 Swing,const FLSBladeAr
              Vec(A.TransformPosition(S->BladeBaseLocal)),Vec(A.TransformPosition(S->BladeTipLocal)),1.15};
         return true;
     };
+    const bool Profile=LSArmed::Taper.GetValueOnGameThread()!=0&&
+        S->SwordMesh.ToSoftObjectPath().GetAssetName()==TEXT("LS_TestSword")&&
+        S->BladeBaseLocal.Equals(FVector(0,0,13))&&S->BladeTipLocal.Equals(FVector(0,0,90));
+    auto Edge=[](const FTransform& T,const c::Rod& R)
+    {
+        const FVector X=T.GetRotation().GetAxisX();
+        return c::EdgeBlade{R,{X.X,X.Y,X.Z},T.GetScale3D().X};
+    };
     const bool Active=From<To&&Arc.MaxAngle()<=2.094396;
     for(const auto& Bot:Bots)
     {
@@ -751,6 +762,8 @@ void ULSArmedEnemies::FindSteel(ACharacter* Player,uint64 Swing,const FLSBladeAr
         const int32 Count=FMath::Max(Arc.N,Other.N);
         c::SteelPair Pair{};
         double Time=2.;
+        c::EdgeScore ScoreA,ScoreB;
+        bool UsedTaper=false;
         for(int32 I=0;I<Count;++I)
         {
             const double L=FMath::Max(0.,Lo*Count-I),R=FMath::Min(1.,Hi*Count-I);
@@ -758,19 +771,38 @@ void ULSArmedEnemies::FindSteel(ACharacter* Player,uint64 Swing,const FLSBladeAr
             const double L0=double(I)/Count,L1=double(I+1)/Count;
             c::Rod Attack,Defense;
             if(!Blade(Arc.At(L0),Arc.At(L1),Attack)||!Blade(Other.At(L0),Other.At(L1),Defense))break;
+            c::Query Q{Dt/Count,L,R};
+            if(!Attacking)
+            {
+                const double Begin=Now-Dt*(1.-L0);
+                if(!B.Reflex.pending||B.Reflex.seen!=Swing)continue;
+                Q.begin=FMath::Max(L,(B.Reflex.ready-Begin)/Q.seconds);
+                Q.end=FMath::Min(R,(B.Reflex.end-Begin)/Q.seconds);
+                if(Q.begin>=Q.end)continue;
+            }
+            const auto E1=Edge(Arc.At(L0),Attack),E2=Edge(Other.At(L0),Defense);
+            auto Uniform=[](const FVector& Scale)
+            {
+                return Scale.X>0.&&Scale.Equals(FVector(Scale.X),.0001);
+            };
+            UsedTaper=Profile&&E1.valid()&&E2.valid()&&Uniform(Arc.At(L0).GetScale3D())&&
+                Uniform(Other.At(L0).GetScale3D());
+            const auto H=UsedTaper?c::edgeSweep(E1,E2,Q):c::sweep(Attack,Defense,Q);
+            if(H.status!=c::Status::Impact||H.closing<=0.)continue;
             if(Attacking)
             {
-                Pair=c::clash(Attack,Defense,{Dt/Count,L,R});
+                Pair=c::respond(Attack,Defense,Q,H);
                 if(Pair.result==c::Result::Rest)continue;
             }
             else
             {
-                Pair.hit=B.Reflex.intercept(Swing,Now-Dt*(1.-L1),Dt/Count,L,R,Attack,Defense);
-                if(Pair.hit.status!=c::Status::Impact)continue;
-                Pair.hold=.045;Pair.retreatA=FMath::Clamp(Pair.hit.closing*.005,1.,7.);
+                Pair.hit=H;
+                Pair.hold=.045;Pair.retreatA=FMath::Clamp(H.closing*.005,1.,7.);
                 Pair.retreatB=Pair.retreatA*.32;
             }
-            Time=(I+Pair.hit.time)/Count;
+            ScoreA=c::scoreEdge(E1,H,false);
+            ScoreB=c::scoreEdge(E2,H,true);
+            Time=(I+H.time)/Count;
             break;
         }
         if(Time>=Out.Time)continue;
@@ -793,6 +825,10 @@ void ULSArmedEnemies::FindSteel(ACharacter* Player,uint64 Swing,const FLSBladeAr
         Out.HandA=HandAt(Player,Arc);Out.HandB=HandAt(P,Other);
         Out.Normal=FVector(H.normal.x,H.normal.y,H.normal.z);Out.Point=Contact;
         Out.Hold=float(Pair.hold);
+        Out.QualityA=ScoreA.quality;Out.QualityB=ScoreB.quality;
+        Out.ZoneA=FMath::Clamp(int32(H.alongA*12.)+1,1,12);
+        Out.ZoneB=FMath::Clamp(int32(H.alongB*12.)+1,1,12);
+        Out.Tapered=UsedTaper;
         Out.ShiftA=Out.Normal*Pair.retreatA+FVector(Pair.slipA.x,Pair.slipA.y,Pair.slipA.z);
         Out.ShiftB=-Out.Normal*Pair.retreatB+FVector(Pair.slipB.x,Pair.slipB.y,Pair.slipB.z);
         Out.Label=!Attacking?TEXT("guard"):Pair.result==c::Result::Arrest?TEXT("arrest"):
@@ -827,7 +863,14 @@ bool ULSArmedEnemies::CommitSteel(ACharacter* Player,const FLSSteelImpact& Hit,d
     Respond(Player,Hit.HandA,Hit.ShiftA,PlayerPhase);
     Respond(P,Hit.HandB,Hit.ShiftB,Hit.EnemyPhase);
     if(LSArmed::Clashes.GetValueOnGameThread()>=2)
-        UE_LOG(LogLSArmed,Log,TEXT("steel %s vs %s t=%.4f hold=%.3f wrist cm=%.2f/%.2f"),
-            Hit.Label,*P->GetName(),Hit.Time,Hit.Hold,Hit.ShiftA.Size(),Hit.ShiftB.Size());
+    {
+#if ENABLE_DRAW_DEBUG
+        DrawDebugString(GetWorld(),Hit.Point,FString::Printf(TEXT("Edge  You %.0f  |  Enemy %.0f"),
+            Hit.QualityA,Hit.QualityB),nullptr,FColor::Yellow,.65f,true);
+#endif
+        UE_LOG(LogLSArmed,Log,TEXT("steel %s vs %s t=%.4f hold=%.3f wrist cm=%.2f/%.2f tapered=%d zones=%d/%d quality=%.1f/%.1f"),
+            Hit.Label,*P->GetName(),Hit.Time,Hit.Hold,Hit.ShiftA.Size(),Hit.ShiftB.Size(),
+            int32(Hit.Tapered),Hit.ZoneA,Hit.ZoneB,Hit.QualityA,Hit.QualityB);
+    }
     return true;
 }

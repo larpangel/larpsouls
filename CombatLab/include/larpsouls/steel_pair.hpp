@@ -12,9 +12,9 @@ struct SteelPair {
     V slipA{},slipB{};
 };
 
-inline SteelPair clash(const Rod& a,const Rod& b,Query q){
+inline SteelPair respond(const Rod& a,const Rod& b,Query q,const Hit& contactHit){
     SteelPair out;
-    out.hit=sweep(a,b,q);
+    out.hit=contactHit;
     const Hit& h=out.hit;
     if(h.status!=Status::Impact||!(h.closing>0)||!std::isfinite(h.closing)||
        !std::isfinite(h.sliding)||h.normal.length()<.99)return out;
@@ -65,5 +65,8 @@ inline SteelPair clash(const Rod& a,const Rod& b,Query q){
     out.slipA=tangent.unit()*(slip*shareA);
     out.slipB=tangent.unit()*(-slip*shareB);
     return out;
+}
+inline SteelPair clash(const Rod& a,const Rod& b,Query q){
+    return respond(a,b,q,sweep(a,b,q));
 }
 } // namespace larpsouls::contact

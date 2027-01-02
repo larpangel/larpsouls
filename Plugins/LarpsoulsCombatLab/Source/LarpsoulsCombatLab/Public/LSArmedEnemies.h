@@ -53,5 +53,8 @@ struct FLSSteelImpact
     FVector Point=FVector::ZeroVector,Normal=FVector::ZeroVector;
     FVector ShiftA=FVector::ZeroVector,ShiftB=FVector::ZeroVector;
     float Hold=0.f;
+    double QualityA=0.,QualityB=0.;
+    int32 ZoneA=0,ZoneB=0;
+    bool Tapered=false;
     const TCHAR* Label=TEXT("guard");
 };

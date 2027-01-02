@@ -9,7 +9,7 @@
 #include "HAL/IConsoleManager.h"
 #include "DrawDebugHelpers.h"
 #include "Components/CapsuleComponent.h"
-#include "larpsouls/contact_response.hpp"
+#include "larpsouls/tapered_steel.hpp"
 
 #if !UE_BUILD_SHIPPING
 DEFINE_LOG_CATEGORY_STATIC(LogLSContact,Log,All);
@@ -30,6 +30,7 @@ struct FSample
 {
     ACharacter* Owner;
     c::Rod Blade;
+    c::V Sharp;
 };
 struct FObserver
 {
@@ -114,7 +115,7 @@ struct FObserver
             // Never extend the physical blade with gameplay reach assistance.
             const c::Rod Blade{Move,Vec(Start.TransformPosition(S->BladeBaseLocal)),
                               Vec(Start.TransformPosition(S->BladeTipLocal)),Radius};
-            Samples.Add(FSample{P,Blade});
+            Samples.Add(FSample{P,Blade,Vec(Start.GetRotation().GetAxisX())});
             if(Draw)
                 DrawDebugLine(World,Current.TransformPosition(S->BladeBaseLocal),
                     Current.TransformPosition(S->BladeTipLocal),FColor::Cyan,false,0.f,0,1.f);
@@ -146,13 +147,14 @@ struct FObserver
                 ++Entered;
                 const auto Span=c::engagement(A.Blade,Body,H);
                 const double Scale=c::cutMultiplier(H,Span);
+                const auto Quality=c::scoreEdge({A.Blade,A.Sharp},H,false);
                 const c::V Base=A.Blade.m.at(A.Blade.base,H.time);
                 const c::V Edge=A.Blade.m.at(A.Blade.tip,H.time)-Base;
                 const FColor Color=FColor::MakeRedToGreenColorFromScalar(float(Scale));
                 DrawDebugLine(World,UEVec(Base+Edge*Span.from),UEVec(Base+Edge*Span.to),Color,false,.4f,0,3.f);
-                DrawDebugString(World,UEVec(H.point),FString::Printf(TEXT("%.0f%%"),100.*Scale),nullptr,Color,.4f,true);
-                UE_LOG(LogLSContact,Log,TEXT("cut estimate %s -> %s edge=%.2fcm close=%.1f scale=%.3f"),
-                    *A.Owner->GetName(),*B.Owner->GetName(),Span.cm,H.closing,Scale);
+                DrawDebugString(World,UEVec(H.point),FString::Printf(TEXT("Cut %.0f%% | Edge %.0f/100"),100.*Scale,Quality.quality),nullptr,Color,.4f,true);
+                UE_LOG(LogLSContact,Log,TEXT("cut estimate %s -> %s edge=%.2fcm close=%.1f scale=%.3f alignment=%.3f incidence=%.3f quality=%.1f"),
+                    *A.Owner->GetName(),*B.Owner->GetName(),Span.cm,H.closing,Scale,Quality.alignment,Quality.incidence,Quality.quality);
             }
             Last=MoveTemp(Next);Touching=MoveTemp(Held);
             return;

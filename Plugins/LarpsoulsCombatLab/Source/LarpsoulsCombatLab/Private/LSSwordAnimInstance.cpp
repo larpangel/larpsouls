@@ -1,6 +1,7 @@
 #include "LSSwordAnimInstance.h"
 #include "LSWeaponVisualSettings.h"
 #include "DrawDebugHelpers.h"
+#include "HAL/IConsoleManager.h"
 #include "Animation/AnimInstanceProxy.h"
 #include "Animation/AnimSequence.h"
 #include "Animation/AnimationPoseData.h"
@@ -120,6 +121,8 @@ void AimAttack(FPoseContext& Pose,const FVector& Axis,double Pitch)
     Pose.Pose[Spine].SetRotation((ParentRotation.Inverse()*Adjust*CS.GetComponentSpaceTransform(Spine).GetRotation()).GetNormalized());
 }
 
+static TAutoConsoleVariable<float> EdgeRoll(TEXT("ls.EdgeRoll"),5.f,
+    TEXT("Fast A wrist roll in degrees (-15..15). Set to zero for the original pose."));
 const FName SteelBones[]={TEXT("upperarm_r"),TEXT("lowerarm_r"),TEXT("hand_r"),
                           TEXT("upperarm_l"),TEXT("lowerarm_l"),TEXT("hand_l")};
 constexpr float SteelRelease=.16f;
@@ -228,6 +231,15 @@ protected:
         }
         GuardClip=A->DefensePose.Get();Guarding=A->bDefenseVisual;SuccessAge=A->DefenseSuccessAge;
         ChargeHold=GetDefault<ULSWeaponVisualSettings>()->AuthoredChargeHoldSeconds;
+        // Read the console setting on the game thread. Apply only to the
+        // recorded A clip with the original hand socket and grip orientation.
+        const auto* Settings=GetDefault<ULSWeaponVisualSettings>();
+        const float Roll=EdgeRoll.GetValueOnGameThread();
+        WristRoll=A->SteelSource&&A->SteelSource->GetFName()==TEXT("GS_Attack_A_Fast")&&
+            Settings->HandSocket==TEXT("hand_r")&&Settings->HandRotation.IsNearlyZero()&&
+            Settings->HandOffset.Equals(FVector(-5,0,0))&&FMath::IsFinite(Roll)&&
+            Settings->SwordMesh.ToSoftObjectPath().GetAssetName()==TEXT("LS_TestSword")
+            ?FMath::Clamp(Roll,-15.f,15.f):0.f;
         Sprint=A->bSprintVisual;Charging=A->bChargeVisual;Attacking=A->bAttackVisual;
         // Copy only POD pose inputs on the game thread. Evaluation can run on workers.
         ContactWeight=0.;
@@ -363,6 +375,21 @@ protected:
             if(Authored&&!Moving&&!Falling)Output=Upper;else UpperOverlay(Output,Upper,1.f);
             if(Authored&&Attacking)AimAttack(Output,AimAxis,AimPitch*FMath::Clamp(ActionWeight,0.f,1.f));
         }
+        if(Authored&&Attacking&&ActionWeight>KINDA_SMALL_NUMBER&&WristRoll!=0.f)
+        {
+            const auto& Bones=Output.Pose.GetBoneContainer();
+            const int32 HandIndex=Bones.GetPoseBoneIndexForBoneName(SteelBones[2]);
+            if(HandIndex!=INDEX_NONE)
+            {
+                const auto Hand=Bones.MakeCompactPoseIndex(FMeshPoseBoneIndex(HandIndex));
+                if(Hand.GetInt()!=INDEX_NONE)
+                {
+                    auto& Wrist=Output.Pose[Hand];
+                    const double Angle=FMath::DegreesToRadians(WristRoll*FMath::Clamp(ActionWeight,0.f,1.f));
+                    Wrist.SetRotation((Wrist.GetRotation()*FQuat(FVector::UpVector,Angle)).GetNormalized());
+                }
+            }
+        }
         if(ContactWeight>0.&&ContactClip&&ReactionWeight<=KINDA_SMALL_NUMBER)
         {
             // The outgoing montage fades in 80 ms. Keep the shoulder on the
@@ -399,6 +426,7 @@ private:
     double ContactPhase=-1.,ContactPitch=0.;
     bool TwoHands=false;
     double ContactWeight=0.;
+    float WristRoll=0.f;
     TArray<UAnimSequence*> Clips,AirClips;
     UAnimSequence* GuardClip=nullptr;
     bool Guarding=false;
