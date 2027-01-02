@@ -13,6 +13,7 @@
 #include "Components/VerticalBoxSlot.h"
 #include "Components/ScrollBox.h"
 #include "Styling/CoreStyle.h"
+#include "InputCoreTypes.h"
 
 namespace {
 const FLinearColor Text(0.84f,0.88f,0.84f,1.f);
@@ -73,10 +74,11 @@ TSharedRef<SWidget> ULSSettingsMenu::RebuildWidget()
         Add(Box,Label(WidgetTree,TEXT("DISPLAY"),13,Muted));
         Graphics=WidgetTree->ConstructWidget<UComboBoxString>();Graphics->AddOption(TEXT("Laptop"));Graphics->AddOption(TEXT("Cinematic"));
         AddRow(WidgetTree,Box,TEXT("Requested graphics profile"),Graphics);
-        Status=Label(WidgetTree,TEXT("Placeholder menu. Actual camera calibration and render changes require game integration."),13,Muted);Add(Box,Status);
+        Status=Label(WidgetTree,TEXT("Mouse profile applies when the precision mapping is installed. FOV and graphics remain draft."),13,Muted);Add(Box,Status);
         auto* Actions=WidgetTree->ConstructWidget<UHorizontalBox>();
         auto* ResetButton=WidgetTree->ConstructWidget<UButton>();ResetButton->AddChild(Label(WidgetTree,TEXT("RESET DRAFT"),14,Text));Actions->AddChildToHorizontalBox(ResetButton)->SetSize(FSlateChildSize(ESlateSizeRule::Fill));
         auto* ApplyButton=WidgetTree->ConstructWidget<UButton>();ApplyButton->SetBackgroundColor(FLinearColor(.20f,.34f,.16f));ApplyButton->AddChild(Label(WidgetTree,TEXT("APPLY"),14,Text));Actions->AddChildToHorizontalBox(ApplyButton)->SetSize(FSlateChildSize(ESlateSizeRule::Fill));Add(Box,Actions);
+        auto* BackButton=WidgetTree->ConstructWidget<UButton>();BackButton->AddChild(Label(WidgetTree,TEXT("BACK / ESC"),14,Text));Add(Box,BackButton);BackButton->OnClicked.AddDynamic(this,&ULSSettingsMenu::CloseOptions);
         SensSlider->OnValueChanged.AddDynamic(this,&ULSSettingsMenu::SensChanged);
         SensNumber->OnValueChanged.AddDynamic(this,&ULSSettingsMenu::SensChanged);
         RefDPI->OnValueChanged.AddDynamic(this,&ULSSettingsMenu::RefDPIChanged);
@@ -116,4 +118,11 @@ void ULSSettingsMenu::FOVChanged(float V){if(!bRefreshing&&FMath::IsFinite(V))Dr
 void ULSSettingsMenu::InvertChanged(bool V){if(!bRefreshing)Draft.bInvertY=V;}
 void ULSSettingsMenu::GraphicsChanged(FString Item,ESelectInfo::Type SelectionType){(void)SelectionType;if(!bRefreshing)Draft.GraphicsProfile=Item==TEXT("Cinematic")?ELSGraphicsProfile::Cinematic:ELSGraphicsProfile::Laptop;}
 void ULSSettingsMenu::ResetOptions(){Draft=FLSOptions{};Refresh();if(Status)Status->SetText(FText::FromString(TEXT("Defaults loaded into draft. Apply to save.")));}
-void ULSSettingsMenu::ApplyOptions(){const bool OK=ULSOptionsLibrary::SaveOptions(Draft);if(Status)Status->SetText(FText::FromString(OK?TEXT("Preferences saved; input and renderer integration pending."):TEXT("Invalid settings; nothing saved.")));}
+void ULSSettingsMenu::ApplyOptions(){const bool OK=ULSOptionsLibrary::SaveOptions(Draft);if(Status)Status->SetText(FText::FromString(OK?TEXT("Mouse preferences saved. FOV and graphics remain draft."):TEXT("Invalid settings; nothing saved.")));}
+
+FReply ULSSettingsMenu::NativeOnPreviewKeyDown(const FGeometry& InGeometry,const FKeyEvent& InKeyEvent)
+{
+    if (InKeyEvent.GetKey() == EKeys::Escape) { CloseOptions(); return FReply::Handled(); }
+    return Super::NativeOnPreviewKeyDown(InGeometry,InKeyEvent);
+}
+void ULSSettingsMenu::CloseOptions(){OnCloseRequested.Broadcast();}

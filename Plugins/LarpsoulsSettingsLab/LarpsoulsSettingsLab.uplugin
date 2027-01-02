@@ -1,12 +1,24 @@
 {
-    "FileVersion": 3,
-    "Version": 1,
-    "VersionName": "0.1.0",
-    "FriendlyName": "Larpsouls Settings Lab",
-    "Description": "Optional editable mouse settings and placeholder menu; requires validated UE input wiring.",
-    "Category": "Gameplay",
-    "CanContainContent": false,
-    "EnabledByDefault": false,
-    "Installed": false,
-    "Modules": [{"Name":"LarpsoulsSettingsLab","Type":"Runtime","LoadingPhase":"Default"}]
+  "FileVersion": 3,
+  "Version": 1,
+  "VersionName": "0.1.0",
+  "FriendlyName": "Larpsouls Settings Lab",
+  "Description": "Optional editable mouse settings and placeholder menu; requires validated UE input wiring.",
+  "Category": "Gameplay",
+  "CanContainContent": false,
+  "EnabledByDefault": false,
+  "Installed": false,
+  "Modules": [
+    {
+      "Name": "LarpsoulsSettingsLab",
+      "Type": "Runtime",
+      "LoadingPhase": "Default"
+    }
+  ],
+  "Plugins": [
+    {
+      "Name": "EnhancedInput",
+      "Enabled": true
+    }
+  ]
 }

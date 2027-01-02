@@ -15,9 +15,12 @@ UCLASS()
 class LARPSOULSSETTINGSLAB_API ULSSettingsMenu : public UUserWidget
 {
     GENERATED_BODY()
+public:
+    FSimpleMulticastDelegate OnCloseRequested;
 protected:
     virtual TSharedRef<SWidget> RebuildWidget() override;
     virtual void NativeConstruct() override;
+    virtual FReply NativeOnPreviewKeyDown(const FGeometry& InGeometry,const FKeyEvent& InKeyEvent) override;
 private:
     void Refresh();
     void RefreshMatch();
@@ -40,4 +43,6 @@ private:
     UFUNCTION() void GraphicsChanged(FString Item,ESelectInfo::Type SelectionType);
     UFUNCTION() void ApplyOptions();
     UFUNCTION() void ResetOptions();
+    UFUNCTION() void CloseOptions();
 };
+

@@ -1,0 +1,53 @@
+#pragma once
+#include "CoreMinimal.h"
+#include "Subsystems/WorldSubsystem.h"
+#include "LSArenaBridge.generated.h"
+class ACharacter;
+class APlayerController;
+class UEnhancedInputComponent;
+class UEnhancedInputLocalPlayerSubsystem;
+class UInputMappingContext;
+class ULarpsoulsTechniqueComponent;
+struct FLSArenaRuntime;
+struct FLSArenaRuntimeDeleter { void operator()(FLSArenaRuntime* Ptr) const; };
+
+// Optional adapter only for the stock local combat arena. Unmodified template
+// and gamepad mappings remain in place. One higher-priority keyboard context.
+UCLASS()
+class LARPSOULSCOMBATLAB_API ULSArenaBridge : public UTickableWorldSubsystem
+{
+    GENERATED_BODY()
+public:
+    ULSArenaBridge();
+    virtual ~ULSArenaBridge() override;
+    virtual bool DoesSupportWorldType(EWorldType::Type Type) const override;
+    virtual void Tick(float DeltaTime) override;
+    virtual TStatId GetStatId() const override;
+    virtual bool IsTickableWhenPaused() const override { return true; }
+    virtual void Deinitialize() override;
+private:
+    bool Attach(APlayerController* PC,ACharacter* Character);
+    void Detach();
+    bool AliveAndControlled() const;
+    bool CanMobility() const;
+    FVector2D MovementAxes() const;
+    void MouseLeftDown(); void MouseLeftUp(); void MouseRightDown(); void MouseRightUp();
+    void EvadeDown(); void EvadeUp(); void SprintDown(); void SprintUp(); void LockDown();
+    void ClearInputs();
+    void UpdateSprint(float DeltaTime);
+    void UpdateLock(float DeltaTime);
+    UFUNCTION() void NormalAttack();
+    UFUNCTION() void ParryPreview();
+    UFUNCTION() void ChargeStarted();
+    UFUNCTION() void ChargeCancelled();
+    UFUNCTION() void SkillAccepted(float Fraction);
+    TUniquePtr<FLSArenaRuntime,FLSArenaRuntimeDeleter> State;
+    TWeakObjectPtr<APlayerController> Controller;
+    TWeakObjectPtr<ACharacter> Pawn;
+    TWeakObjectPtr<UEnhancedInputComponent> Input;
+    TWeakObjectPtr<UEnhancedInputLocalPlayerSubsystem> LocalInput;
+    UPROPERTY(Transient) TObjectPtr<UInputMappingContext> Context;
+    UPROPERTY(Transient) TObjectPtr<ULarpsoulsTechniqueComponent> Technique;
+    TArray<uint32> BindingHandles;
+};
+
