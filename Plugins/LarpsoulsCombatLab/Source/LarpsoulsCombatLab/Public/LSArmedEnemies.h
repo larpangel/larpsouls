@@ -17,6 +17,7 @@ public:
     virtual void Deinitialize() override;
 
     UPROPERTY(Config) bool bEnabled = true;
+    UPROPERTY(Config) bool bMiniBossEnabled = true;
     UPROPERTY(Config) float PursuitCm = 1600.f;
     UPROPERTY(Config) float CommitCm = 148.f;
     UPROPERTY(Config) float ContactLimitCm = 215.f;
@@ -32,4 +33,5 @@ private:
     FDelegateHandle TickHandle;
     double NextScan = 0;
     bool bWarned = false;
+    bool bBossClaimed = false;
 };

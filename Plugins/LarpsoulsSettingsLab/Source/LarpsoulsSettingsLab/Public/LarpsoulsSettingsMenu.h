@@ -47,6 +47,8 @@ private:
     UPROPERTY(Transient) TObjectPtr<USpinBox> HudLength;
     UPROPERTY(Transient) TObjectPtr<USpinBox> ParryWindow;
     UPROPERTY(Transient) TObjectPtr<USlider> ParrySlider;
+    UPROPERTY(Transient) TObjectPtr<USpinBox> ParryStun;
+    UPROPERTY(Transient) TObjectPtr<USpinBox> ParryFeedback;
     UPROPERTY(Transient) TObjectPtr<UTextBlock> MatchReadout;
     UPROPERTY(Transient) TObjectPtr<UTextBlock> Status;
     UFUNCTION() void SensChanged(float V);
@@ -66,6 +68,8 @@ private:
     UFUNCTION() void SwordChargeVolumeChanged(float V);
     UFUNCTION() void HudLengthChanged(float V);
     UFUNCTION() void ParryWindowChanged(float V);
+    UFUNCTION() void ParryStunChanged(float V);
+    UFUNCTION() void ParryFeedbackChanged(float V);
     UFUNCTION() void GraphicsChanged(FString Item,ESelectInfo::Type SelectionType);
     UFUNCTION() void ChargeControlsChanged(FString Item,ESelectInfo::Type SelectionType);
     UFUNCTION() void ApplyOptions();

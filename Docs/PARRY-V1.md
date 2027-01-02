@@ -9,7 +9,7 @@ stamina breaks guard. Rear attacks and inactive guard take full damage.
 Gameplay validation must happen at the attacking actor, not by the HUD.
 
 Settings Ã¢â€ â€™ Experimental / Parry includes a slider and numeric input in ms.
-Each guard snapshots its selected duration. F10 toggles the bounded 12-entry
+Each guard snapshots its selected duration. Enemy stagger is adjustable from 200–2000ms (850ms default); feedback intensity 0–1.5. A single cyan/pearl flash, soft edge vignette, blade glow and original layered metallic cue are perfect-contact-only. F10 toggles the bounded 12-entry
 combat history below the player HUD; the latest defense outcome stays visible.
 Tilde retains the UE console. Logging/display does not change damage.
 

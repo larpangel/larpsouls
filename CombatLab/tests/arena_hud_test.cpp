@@ -24,6 +24,14 @@ for(double scale:{.5,1.,2.}) for(float length:{.65f,1.f,1.6f}) {
     const double cut=diagonal_cut(.01,w,h);assert(cut<h && std::abs(cut*cut/2-total*.01)<.05*scale*scale);
     assert(shoulder_fraction(w,h)>.5 && shoulder_fraction(w,h)<.8);
 }
+// The fixed bottom boss bar is much wider but must keep the exact diagonal
+// area refill, the shoulder color threshold and the tiny final triangle.
+for(double scale:{.5,1.,2.}){
+    const double w=900*scale,h=29*scale,total=full_area(w,h);
+    for(int i=0;i<=1000;++i){const double f=i/1000.;assert(std::abs(fill_area(diagonal_cut(f,w,h),w,h)/total-f)<.00001);}
+    const double tail=diagonal_cut(.01,w,h);assert(tail<h&&std::abs(tail*tail/2-total*.01)<.1*scale*scale);
+    assert(shoulder_fraction(w,h)>.5&&shoulder_fraction(w,h)<.8);
+}
 assert(enemy_scale(0,2200,.07f)==1.f && enemy_scale(2200,2200,.07f)>.92f);
 assert(smoothstep(.2f,.27f,.2f)==0 && smoothstep(.2f,.27f,.27f)==1);
 }

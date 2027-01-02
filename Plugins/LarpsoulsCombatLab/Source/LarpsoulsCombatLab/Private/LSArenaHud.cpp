@@ -161,7 +161,10 @@ void ULSArenaHud::Sync(TWeakObjectPtr<ULSArenaHud>& SlotRef, APlayerController* 
         if (Value > 0 && Value < E.Last) E.Until = Now + S->DamageSeconds;
         E.Last = Value;
         E.Display = ls_hud::follow(E.Display,Value,Dt,S->Response);
-        if (Value > 0 && ls_hud::relevant(Player->GetDistanceTo(A),S->RangeCm,S->EngageCm,
+        const bool Boss=A->ActorHasTag(TEXT("LSMiniBoss"));
+        const float Near=Boss?FMath::Max(1200.f,S->EngageCm):S->EngageCm;
+        if(Boss&&Value>0&&Player->GetDistanceTo(A)<=Near)E.Until=Now+S->DamageSeconds;
+        if (Value > 0 && ls_hud::relevant(Player->GetDistanceTo(A),S->RangeCm,Near,
             A == Target,Now < E.Until)) E.Fill = E.Display;
     }
 }
@@ -175,7 +178,7 @@ void ULSArenaHud::PushDebug(const FString& Text,FColor Color,bool bDefense)
     if(DebugLines.Num()>12)DebugLines.RemoveAt(0,DebugLines.Num()-12);
 }
 
-void ULSArenaHud::PulsePerfectParry(){if(GetWorld())ParryAt=GetWorld()->GetTimeSeconds();}
+void ULSArenaHud::PulsePerfectParry(float Strength){if(GetWorld()){ParryAt=GetWorld()->GetTimeSeconds();ParryStrength=FMath::Clamp(Strength,0.f,1.5f);}}
 
 int32 ULSArenaHud::NativePaint(const FPaintArgs& Args, const FGeometry& Geometry, const FSlateRect& Clip,
     FSlateWindowElementList& List, int32 Layer, const FWidgetStyle& Style, bool Enabled) const
@@ -278,7 +281,7 @@ int32 ULSArenaHud::NativePaint(const FPaintArgs& Args, const FGeometry& Geometry
     for (const FEnemy& E : Enemies)
     {
         ACharacter* A = E.Actor.Get();
-        if (!A || E.Fill <= 0 || A->IsHidden()) continue;
+        if (!A || E.Fill <= 0 || A->IsHidden() || A->ActorHasTag(TEXT("LSMiniBoss"))) continue;
         const FVector Crown = A->GetActorLocation() + FVector::UpVector*A->GetCapsuleComponent()->GetScaledCapsuleHalfHeight();
         const FVector Anchor = Crown + FVector::UpVector*S->HeadOffsetCm;
         FVector2D Pixel;
@@ -301,6 +304,21 @@ int32 ULSArenaHud::NativePaint(const FPaintArgs& Args, const FGeometry& Geometry
     }
     Stamina(Left,Top,Width,26*Scale,Sp,6);
     Bar(Left,Top,Width,26*Scale,Hp,10);
+    // The boss uses exactly the player's 45-degree clipped, beveled style.
+    // Read the actual actor HP ratio, not a second cosmetic health counter.
+    for(const FEnemy& E:Enemies)
+    {
+        const auto* Boss=E.Actor.Get();
+        if(!Boss||!Boss->ActorHasTag(TEXT("LSMiniBoss"))||E.Fill<=0||Boss->IsHidden())continue;
+        const float BW=FMath::Min(900.f*Unit,float(Size.X)*.72f), BH=29.f*Unit;
+        const float BL=(float(Size.X)-BW)*.5f, BT=float(Size.Y)-70.f*Unit;
+        Bar(BL,BT,BW,BH,E.Fill,10);
+        const FSlateFontInfo Font=FCoreStyle::GetDefaultFontStyle("Bold",FMath::Max(11,FMath::RoundToInt(22*Unit)));
+        const FString Name=TEXT("ASHEN WARDEN");
+        FSlateDrawElement::MakeText(List,Base+15,Geometry.ToPaintGeometry(FVector2f(BW,28.f*Unit),
+            FSlateLayoutTransform(FVector2f(BL,BT-29.f*Unit))),Name,Font,ESlateDrawEffect::None,FLinearColor(.91f,.92f,.84f,1.f));
+        break;
+    }
     if (S->bReticle)
     {
         const float Alpha = FMath::Clamp(S->Opacity,0.f,1.f);
@@ -332,27 +350,52 @@ int32 ULSArenaHud::NativePaint(const FPaintArgs& Args, const FGeometry& Geometry
             }
         }
     }
-    // One short, non-strobing confirmation burst, only on a real perfect contact.
+    // Single decaying accent, never periodic or strobing. A crystalline ring,
+    // four rays and brief confirmation text let success feel distinct.
     const double Age=GetWorld()->GetTimeSeconds()-ParryAt;
-    if(Age>=0.&&Age<.36)
+    if(Age>=0.&&Age<.62&&ParryStrength>0.f)
     {
-        const float Phase=static_cast<float>(Age/.36), Fade=FMath::Square(1.f-Phase);
+        const float Phase=static_cast<float>(Age/.62), Fade=FMath::Square(1.f-Phase);
+        const float Power=ParryStrength, Alpha=FMath::Min(1.f,Power*Fade);
         const FVector2D Center=Size*.5;
-        const float Radius=(24.f+Phase*52.f)*Unit;
-        const FLinearColor Cyan(.16f,.95f,1.f,.9f*Fade);
-        TArray<FVector2D> Ring;
-        for(int32 I=0;I<=48;++I)
+        const float Radius=(38.f+Phase*110.f)*Unit;
+        const FLinearColor Cyan(.12f,.92f,1.f,Alpha);
+        const FLinearColor Pearl(.92f,1.f,.99f,FMath::Min(1.f,Power*Fade*1.35f));
+        // A soft edge vignette replaces a full-screen white flash.
+        const float Edge=FMath::Min(float(Size.X),float(Size.Y))*.09f;
+        for(int32 I=0;I<8;++I)
         {
-            const double A=2.*PI*I/48.;Ring.Add(Center+FVector2D(FMath::Cos(A),FMath::Sin(A))*Radius);
+            const float T=float(I)/8.f, A=.16f*Alpha*FMath::Square(1.f-T);
+            const float D=Edge/8.f, O=D*I;
+            const FLinearColor Glow(.04f,.70f,.91f,A);
+            Rect(17,O,0,D,Size.Y,Glow);Rect(17,Size.X-O-D,0,D,Size.Y,Glow);
+            Rect(17,0,O,Size.X,D,Glow);Rect(17,0,Size.Y-O-D,Size.X,D,Glow);
         }
-        FSlateDrawElement::MakeLines(List,Base+17,Geometry.ToPaintGeometry(),Ring,ESlateDrawEffect::None,Cyan,true,FMath::Max(1.f,3.f*Unit));
+        auto DrawLine=[&](int32 Layer,const TArray<FVector2D>& P,FLinearColor Color,float Thick)
+        {FSlateDrawElement::MakeLines(List,Base+Layer,Geometry.ToPaintGeometry(),P,ESlateDrawEffect::None,Color,true,FMath::Max(1.f,Thick*Unit));};
+        TArray<FVector2D> Ring,Diamond;
+        for(int32 I=0;I<=64;++I)
+        {
+            const double A=2.*PI*I/64.;Ring.Add(Center+FVector2D(FMath::Cos(A),FMath::Sin(A))*Radius);
+        }
+        for(int32 I=0;I<=4;++I)
+        {
+            const double A=PI*I/2.;Diamond.Add(Center+FVector2D(FMath::Cos(A),FMath::Sin(A))*Radius*.81f);
+        }
+        DrawLine(18,Ring,FLinearColor(.03f,.55f,1.f,.30f*Alpha),10.f);
+        DrawLine(19,Ring,Cyan,3.f);DrawLine(20,Diamond,Pearl,2.f);
         for(int32 I=0;I<8;++I)
         {
             const double A=2.*PI*I/8.+PI/8.;
             const FVector2D D(FMath::Cos(A),FMath::Sin(A));
-            TArray<FVector2D> Ray={Center+D*(Radius+3.f*Unit),Center+D*(Radius+15.f*Unit)};
-            FSlateDrawElement::MakeLines(List,Base+18,Geometry.ToPaintGeometry(),Ray,ESlateDrawEffect::None,Cyan,true,FMath::Max(1.f,2.f*Unit));
+            TArray<FVector2D> Ray={Center+D*(Radius+5.f*Unit),Center+D*(Radius+28.f*Unit)};
+            DrawLine(20,Ray,Pearl,2.5f);
         }
+        const FString Caption=TEXT("PERFECT PARRY");
+        const FSlateFontInfo Font=FCoreStyle::GetDefaultFontStyle("Bold",FMath::Max(14,FMath::RoundToInt(27*Unit)));
+        FSlateDrawElement::MakeText(List,Base+21,Geometry.ToPaintGeometry(FVector2f(240.f*Unit,40.f*Unit),
+            FSlateLayoutTransform(FVector2f(Center.X-105.f*Unit,Center.Y-103.f*Unit-Phase*20.f*Unit))),
+            Caption,Font,ESlateDrawEffect::None,Pearl);
     }
     if(bDebugVisible)
     {
@@ -380,5 +423,5 @@ int32 ULSArenaHud::NativePaint(const FPaintArgs& Args, const FGeometry& Geometry
             DrawLog(Line.Text,Line.Color,2+I);
         }
     }
-    return Base+20;
+    return Base+21;
 }

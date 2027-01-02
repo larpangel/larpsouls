@@ -45,7 +45,7 @@ public:
     static void Sync(TWeakObjectPtr<ULSArenaHud>& SlotRef, APlayerController* PC,
         ACharacter* Player, ULarpsoulsTechniqueComponent* Pool, ACharacter* Target, float Dt);
     static void Stop(TWeakObjectPtr<ULSArenaHud>& SlotRef);
-    void PulsePerfectParry();
+    void PulsePerfectParry(float Strength);
     void PushDebug(const FString& Text,FColor Color,bool bDefense=false);
     void ToggleDebug(){bDebugVisible=!bDebugVisible;}
     void ClearPerfectParry(){ParryAt=-100.;}
@@ -68,6 +68,7 @@ private:
     TMap<TWeakObjectPtr<UWidget>, ESlateVisibility> Hidden;
     float Hp = -1, Sp = -1;
     double NextScan = -1, ParryAt = -100.;
+    float ParryStrength = 1.f;
     void Restore();
     void Suppress(UWidget* Item);
     void Scan(ACharacter* Player);

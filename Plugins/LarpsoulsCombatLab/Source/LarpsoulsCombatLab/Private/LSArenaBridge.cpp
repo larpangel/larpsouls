@@ -4,6 +4,7 @@
 #include "LSWeaponVisualSettings.h"
 #include "LSFirstPersonSwordViewModel.h"
 #include "LSImpactCameraModifier.h"
+#include "LSChargedSlashProjectile.h"
 #include "LarpsoulsOptions.h"
 #include "Camera/PlayerCameraManager.h"
 #include "Camera/CameraComponent.h"
@@ -278,6 +279,9 @@ struct FLSArenaRuntime
     float BaseMinY=0.f,BaseMaxY=0.f,TipMinY=0.f,TipMaxY=0.f,TipMinX=0.f,TipMaxX=0.f;
     int32 ArcSamples=0;
     TSet<TWeakObjectPtr<AActor>> HitActors;
+    FLSChargedSlashFlights SlashFlights;
+    TSharedPtr<FLSChargedSlashLedger> SkillLedger;
+    bool bProjectileLaunched=false;
     FTransform PreviousBlade,PreviousPawn;
     double PreviousNormalized=0.;
     bool bPreviousBladeValid=false;
@@ -463,10 +467,14 @@ float ULSArenaBridge::ResolveIncomingSword(AActor* Attacker,AActor* Defender,con
     if(Outcome==SwordDefenseResult::Perfect)
     {
         State->Defense.consume_perfect();State->LastPerfect=Now;
-        if(auto* Hud=State->ArenaHud.Get())Hud->PulsePerfectParry();
-        if(CombatSounds.IsValidIndex(16)&&CombatSounds[16])PlayCombatSFX(16,1,Options.SwordImpactVolume);
-        else PlayCombatSFX(3,3,Options.SwordImpactVolume);
-        if(auto* Impact=ImpactModifier(Controller.Get(),true))Impact->Trigger(Options.ImpactShakeIntensity,.10f,false);
+        const float Feedback=Options.ParryFeedbackIntensity;
+        if(auto* Hud=State->ArenaHud.Get())Hud->PulsePerfectParry(Feedback);
+        if(Feedback>0.f)
+        {
+            PlayCombatSFX(3,3,FMath::Min(1.5f,Options.SwordImpactVolume*.48f*Feedback),&ContactPoint);
+            if(CombatSounds.IsValidIndex(16)&&CombatSounds[16])PlayCombatSFX(16,1,FMath::Min(1.5f,Options.SwordImpactVolume*Feedback));
+            if(auto* Impact=ImpactModifier(Controller.Get(),true))Impact->Trigger(FMath::Min(2.f,Options.ImpactShakeIntensity*1.2f*Feedback),.13f,false);
+        }
         DefenseHint(FString::Printf(TEXT("PERFECT PARRY | %.0f / %.0f ms"),Elapsed,Rules.perfect_seconds*1000.),FColor::Cyan);
         UE_LOG(LogTemp,Log,TEXT("LSDefense: PERFECT attacker=%s multiplier=0"),*Attacker->GetName());
         return 0.f;
@@ -566,7 +574,7 @@ void ULSArenaBridge::ClearInputs()
     State->Mouse.Reset();State->bChargeRearm=true;State->bChargeCancelPending=false;State->Sprint.reset_after_input_flush();StopChargeSFX();
     if(auto* Impact=ImpactModifier(Controller.Get(),false))Impact->ResetPulse();
     JumpUp();State->bAlternateNext=false;State->LastNormalAttackAt=-100.;
-    State->bCharging=false;State->BladeDiag.StopReason=TEXT("input_flush");StopSlash();StopGuard();State->TrailSamples.Reset();UpdateTrail(0.f);UpdateSword(0.f);
+    State->bCharging=false;State->SlashFlights.Clear();State->BladeDiag.StopReason=TEXT("input_flush");StopSlash();StopGuard();State->TrailSamples.Reset();UpdateTrail(0.f);UpdateSword(0.f);
     State->Lock.clear();State->Target.Reset();
     if(State->bNormalHeld){Call(Pawn.Get(),TEXT("touchcomboattackend"));State->bNormalHeld=false;}
     UpdateSprint(0.f);
@@ -780,6 +788,9 @@ void ULSArenaBridge::UpdateSword(float DeltaTime)
     if(State->bCharging&&Technique)Glow=S->MaxGlow*(.15f+.85f*FMath::Clamp(Technique->GetChargeFraction(),0.f,1.f));
     if(State->AttackMontage.IsValid()&&State->bSkillSwing)
         Glow=FMath::Max(Glow,S->MaxGlow*FMath::Max(.35f,State->SkillFraction));
+    const double PerfectAge=GetWorld()->GetTimeSeconds()-State->LastPerfect;
+    if(PerfectAge>=0.&&PerfectAge<.24)
+        Glow=FMath::Max(Glow,S->MaxGlow*ULSOptionsLibrary::LoadOptions().ParryFeedbackIntensity*FMath::Square(float(1.-PerfectAge/.24)));
     const bool Energy=Glow>0.f&&Blade&&BladeIndex!=INDEX_NONE;
     if(Energy!=State->bEnergyActive){Sword->SetMaterial(BladeIndex,Energy?static_cast<UMaterialInterface*>(Blade.Get()):BaseBlade.Get());State->bEnergyActive=Energy;UE_LOG(LogTemp,Log,TEXT("LSArena: visible energy blade %s"),Energy?TEXT("on"):TEXT("off"));}
     if(Blade)Blade->SetScalarParameterValue(TEXT("GlowStrength"),FMath::Max(2.f,Glow));
@@ -842,6 +853,7 @@ bool ULSArenaBridge::StartSlash(bool bSkill,float Fraction)
     State->bOldUpdateRateOptimization=Mesh->bEnableUpdateRateOptimizations;
     Mesh->VisibilityBasedAnimTickOption=EVisibilityBasedAnimTickOption::AlwaysTickPoseAndRefreshBones;
     Mesh->bEnableUpdateRateOptimizations=false;
+    State->bProjectileLaunched=false;State->SkillLedger.Reset();if(bSkill)State->SkillLedger=MakeShared<FLSChargedSlashLedger>();
     State->HitActors.Reset();State->TrailSamples.Reset();State->bPreviousBladeValid=false;State->ArcMin=180.f;State->ArcMax=-180.f;State->ArcSamples=0;
     State->bRotationOverride=true;State->bOldOrient=Pawn->GetCharacterMovement()->bOrientRotationToMovement;State->bOldUseYaw=Pawn->bUseControllerRotationYaw;
     Pawn->GetCharacterMovement()->bOrientRotationToMovement=false;Pawn->bUseControllerRotationYaw=true;Pawn->SetActorRotation(FRotator(0,Controller->GetControlRotation().Yaw,0));
@@ -901,7 +913,7 @@ void ULSArenaBridge::StopSlash()
     if(State->ArcSamples>0)UE_LOG(LogTemp,Log,TEXT("LSArena: active blade path (clipped/interpolated) samples=%d base width %.1f cm tip width %.1f cm tip forward %.1f..%.1f cm"),State->ArcSamples,State->BaseMaxY-State->BaseMinY,State->TipMaxY-State->TipMinY,State->TipMinX,State->TipMaxX);
     State->ArcSamples=0;State->ArcMin=180.f;State->ArcMax=-180.f;
     State->AttackMontage.Reset();State->SwingDuration=0.;
-    State->HitActors.Reset();State->bPreviousBladeValid=false;
+    State->HitActors.Reset();State->SkillLedger.Reset();State->bPreviousBladeValid=false;
 }
 namespace {
 bool ApplySwordDamage(AActor* Target,AActor* Causer,float Damage,const FVector& Location,const FVector& Impulse)
@@ -938,7 +950,7 @@ void ULSArenaBridge::TechniqueBoundary(ELSCombatEvent Kind,int64 ActionID)
     // unobserved tail in the next rendered pose. Cancellation is different:
     // never process a historical segment from an interrupted skill.
     if(Kind==ELSCombatEvent::Cancelled&&State&&State->bSkillSwing&&State->AttackMontage.IsValid())
-    {State->BladeDiag.StopReason=TEXT("technique_cancelled");StopSlash();}
+    {State->BladeDiag.StopReason=TEXT("technique_cancelled");State->SlashFlights.Clear();StopSlash();}
 }
 void ULSArenaBridge::SampleSlashAfterActors(UWorld* World,ELevelTick TickType,float DeltaTime)
 {
@@ -947,13 +959,14 @@ void ULSArenaBridge::SampleSlashAfterActors(UWorld* World,ELevelTick TickType,fl
     auto* VP=World->GetGameViewport();
     if(!AliveAndControlled()||(VP&&VP->Viewport&&!VP->Viewport->HasFocus()))
     {
-        State->BladeDiag.StopReason=TEXT("focus_control_or_alive");StopSlash();
+        State->SlashFlights.Clear();State->BladeDiag.StopReason=TEXT("focus_control_or_alive");StopSlash();
         return;
     }
     // Explicit post-actor sampling avoids an independent subsystem tick being
     // ahead of character movement or the evaluated skeletal socket.
     UpdateSlash(DeltaTime);
     UpdateTrail(DeltaTime);
+    if(State)State->SlashFlights.Tick(World,DeltaTime,BladeDamageable,BladeTargetAlive,ApplySwordDamage);
 }
 void ULSArenaBridge::UpdateSlash(float DeltaTime)
 {
@@ -1043,6 +1056,19 @@ void ULSArenaBridge::UpdateSlash(float DeltaTime)
     if(Diag.Mode)Diag.MaxTravel=FMath::Max(Diag.MaxTravel,Travel);
     if(!Steps){if(Diag.Mode){++Diag.BudgetSkips;Diag.Draw(GetWorld(),B.TransformPosition(State->BladeBaseLocal),B.TransformPosition(State->BladeTipLocal),State->SweepRadius,FColor(160,0,255));}State->TrailSamples.Reset();return;}
     if(Diag.Mode){++Diag.QueriedFrames;Diag.QueriedSeconds+=(Interval->end-Interval->begin)*PoseElapsed;}
+    // The energy wave is released at the actual midpoint of the accepted
+    // active slash, using its clipped evaluated blade motion rather than a
+    // camera-fixed visual. Close and ranged contacts share the cast ledger.
+    const double EmitAt=(State->ActiveOpen+State->ActiveClose)*.5;
+    if(State->bSkillSwing&&!State->bProjectileLaunched&&State->SkillLedger&&PreviousNormalized<=EmitAt&&Normalized>=EmitAt)
+    {
+        State->bProjectileLaunched=true;
+        if(State->SlashFlights.Launch(GetWorld(),Pawn.Get(),A.TransformPosition(State->BladeBaseLocal),
+            A.TransformPosition(State->BladeTipLocal),B.TransformPosition(State->BladeBaseLocal),
+            B.TransformPosition(State->BladeTipLocal),Controller->GetControlRotation().Vector(),
+            S->TrailMaterial.LoadSynchronous(),S->SkillDamage,State->SkillLedger,BladeDamageable))
+            Hint(TEXT("Charged slash released"),FColor::Cyan);
+    }
     if(!State->bSwingSoundPlayed)
     {
         State->bSwingSoundPlayed=true;
@@ -1149,7 +1175,7 @@ void ULSArenaBridge::UpdateSlash(float DeltaTime)
             if(Diag.Mode){if(Hit.bStartPenetrating)++Diag.InitialOverlaps;if(IsValid(T))Diag.CandidateActorIds.Add(T->GetUniqueID());}
             if(!IsValid(T)){Diag.Note(EBladeDiagReason::Invalid,Hit,SamplePos,Point);continue;}
             if(T==Pawn.Get()){Diag.Note(EBladeDiagReason::Self,Hit,SamplePos,Point);continue;}
-            if(State->HitActors.Contains(T)){Diag.Note(EBladeDiagReason::Dedup,Hit,SamplePos,Point);continue;}
+            if(State->HitActors.Contains(T)||(State->SkillLedger&&State->SkillLedger->HitActors.Contains(T))){Diag.Note(EBladeDiagReason::Dedup,Hit,SamplePos,Point);continue;}
             if(!BladeDamageable(T))
             {
                 const auto* C=Hit.GetComponent();
@@ -1184,7 +1210,7 @@ void ULSArenaBridge::UpdateSlash(float DeltaTime)
             if(ApplySwordDamage(T,Pawn.Get(),Damage,Point,Impulse))
             {
                 if(State.Get()!=Original||!State->AttackMontage.IsValid())return;
-                State->HitActors.Add(T);HadAccepted=true;
+                State->HitActors.Add(T);if(State->SkillLedger)State->SkillLedger->HitActors.Add(T);HadAccepted=true;
                 ImpactFeedback(TEXT("damageable"),HasClass(T,TEXT("BP_Combat_Dummy_C"))?3:HasClass(T,TEXT("BP_Combat_DamageableBox_C"))?6:9,Point);
                 if(Diag.Mode)Diag.Note(EBladeDiagReason::Accepted,Hit,SamplePos,Point,FString::Printf(TEXT("dispatchedDamage=%.2f hpBefore=%s hpAfter=%s"),
                     Damage,*BladeHPText(Before),*BladeHPText(BladeHP(T))));

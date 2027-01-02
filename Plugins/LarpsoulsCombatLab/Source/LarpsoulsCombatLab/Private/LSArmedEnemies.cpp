@@ -3,6 +3,10 @@
 #include "LSSwordAnimInstance.h"
 #include "LSWeaponVisualSettings.h"
 #include "larpsouls/armed_enemy.hpp"
+#include "larpsouls/arena_boss.hpp"
+#include "LarpsoulsOptions.h"
+#include "Materials/MaterialInstanceDynamic.h"
+#include "Components/PointLightComponent.h"
 #include "AIController.h"
 #include "Navigation/PathFollowingComponent.h"
 #include "Engine/SkeletalMesh.h"
@@ -36,6 +40,12 @@ struct FLSArmedBot
     bool OldPawnTick=false, OldOrient=false, OldControllerYaw=false, OldDesired=false;
     bool OldBrainTick=false, OldRate=false, OldAITick=false;
     larpsouls::enemy::Duel Duel;
+    larpsouls::enemy::boss::Cycle BossCycle;
+    bool bBoss=false,bBossGlow=false;
+    double ChargeUntil=-1.,ActiveDuration=1.12,ActiveCooldown=.26,ActiveDamageScale=1.;
+    TWeakObjectPtr<UMaterialInterface> OriginalBlade;
+    TWeakObjectPtr<UPointLightComponent> BossLight;
+    int32 BladeSlot=INDEX_NONE;
     double PathAt=0, SampleTime=0;
     FTransform LastGrip=FTransform::Identity;
     FVector LastBody=FVector::ZeroVector;
@@ -45,6 +55,7 @@ namespace LSArmed
 {
 using namespace larpsouls::enemy;
 namespace blade = larpsouls::combat::blade;
+namespace boss = larpsouls::enemy::boss;
 
 FString Key(const FString& Name)
 {
@@ -70,6 +81,67 @@ bool Alive(ACharacter* P,const TCHAR* Expected)
     return false;
 }
 
+// Stock game and HUD use these fields. No separate boss damage pool.
+bool PromoteBoss(FLSArmedBot& B,const ULSWeaponVisualSettings* S)
+{
+    auto* P=B.Pawn.Get(); auto* Sword=B.Sword.Get();
+    if(!P||!Sword)return false;
+    FNumericProperty* Current=nullptr;FNumericProperty* Maximum=nullptr;
+    for(TFieldIterator<FNumericProperty> It(P->GetClass());It;++It)
+    {
+        const FString Name=Key(It->GetName());
+        if(Name==TEXT("currenthp"))Current=*It;
+        if(Name==TEXT("maxhp")||(!Maximum&&Name==TEXT("maxhealth")))Maximum=*It;
+    }
+    if(!Current||!Maximum||Current->IsEnum()||Maximum->IsEnum())return false;
+    void* C=Current->ContainerPtrToValuePtr<void>(P);void* M=Maximum->ContainerPtrToValuePtr<void>(P);
+    auto Read=[](FNumericProperty* N,const void* V){return N->IsFloatingPoint()?N->GetFloatingPointPropertyValue(V):double(N->GetSignedIntPropertyValue(V));};
+    auto Fits=[](FNumericProperty* N,double V){return N->IsFloatingPoint()?N->CanHoldValue(V):N->CanHoldValue(FMath::RoundToInt64(V));};
+    auto Write=[](FNumericProperty* N,void* V,double X)
+    {
+        if(N->IsFloatingPoint())N->SetFloatingPointPropertyValue(V,X);
+        else N->SetIntPropertyValue(V,FMath::RoundToInt64(X));
+    };
+    const double OldMax=Read(Maximum,M), OldHP=Read(Current,C);
+    if(!FMath::IsFinite(OldMax)||!FMath::IsFinite(OldHP)||OldMax<=0.||OldHP<=0.||OldMax>10000.)return false;
+    const bool Tagged=P->ActorHasTag(FName(TEXT("LSMiniBoss")));
+    double NewMax=Tagged?OldMax:FMath::Clamp(OldMax*4.,12.,10000.);
+    if(Maximum->IsInteger())NewMax=double(FMath::RoundToInt64(NewMax));
+    double NewHP=Tagged?OldHP:NewMax*FMath::Clamp(OldHP/OldMax,0.,1.);
+    if(Current->IsInteger())NewHP=FMath::Clamp(double(FMath::RoundToInt64(NewHP)),1.,NewMax);
+    if(!Fits(Maximum,NewMax)||!Fits(Current,NewHP))return false;
+    Write(Maximum,M,NewMax);Write(Current,C,NewHP);
+    P->Tags.AddUnique(FName(TEXT("LSMiniBoss")));
+    B.bBoss=true;
+    B.BladeSlot=Sword->GetMaterialIndex(S->BladeSlot);
+    if(B.BladeSlot!=INDEX_NONE)B.OriginalBlade=Sword->GetMaterial(B.BladeSlot);
+    auto* Light=NewObject<UPointLightComponent>(P,TEXT("LS_BossSkillLight"));
+    P->AddInstanceComponent(Light);Light->SetupAttachment(Sword);
+    Light->SetRelativeLocation(FVector(0,0,48));Light->SetLightColor(FLinearColor(.02f,.8f,1.f));
+    Light->SetIntensity(0.f);Light->SetAttenuationRadius(180.f);Light->SetCastShadows(false);Light->RegisterComponent();
+    B.BossLight=Light;
+    UE_LOG(LogLSArmed,Log,TEXT("Ashen Warden: %s promoted HP %.2f/%.2f"),*P->GetName(),NewHP,NewMax);
+    return true;
+}
+void BossGlow(FLSArmedBot& B,const ULSWeaponVisualSettings* S,float Fraction)
+{
+    if(!B.bBoss)return;
+    auto* Sword=B.Sword.Get();if(!Sword)return;
+    const float Glow=FMath::Clamp(Fraction,0.f,1.f)*FMath::Max(0.f,S->MaxGlow);
+    if(Glow>0.f&&B.BladeSlot!=INDEX_NONE&&B.OriginalBlade.IsValid())
+    {
+        if(!B.bBossGlow)
+            if(auto* Material=S->ChargeBladeMaterial.LoadSynchronous())
+                if(auto* MID=UMaterialInstanceDynamic::Create(Material,Sword)){Sword->SetMaterial(B.BladeSlot,MID);B.bBossGlow=true;}
+        if(B.bBossGlow)
+            if(auto* MID=Cast<UMaterialInstanceDynamic>(Sword->GetMaterial(B.BladeSlot)))MID->SetScalarParameterValue(TEXT("GlowStrength"),FMath::Max(2.f,Glow));
+    }
+    else if(B.bBossGlow)
+    {
+        Sword->SetMaterial(B.BladeSlot,B.OriginalBlade.Get());B.bBossGlow=false;
+    }
+    if(auto* Light=B.BossLight.Get())Light->SetIntensity(Glow*8.f);
+}
 // Bind only the existing Blueprint damage event. No second generic damage path.
 struct FDamageCall
 {
@@ -110,7 +182,13 @@ bool Clear(UWorld* W,ACharacter* Enemy,ACharacter* Player,const FVector& A,const
 void Finish(FLSArmedBot& B,const larpsouls::enemy::Rules& R,double Now,bool Perfect)
 {
     if (!B.Duel.running) return;
-    B.Duel.finish(R,Now,Perfect);
+    auto Used=R;Used.cooldown=B.ActiveCooldown;
+    if(Perfect)
+        Used.stagger=FMath::Clamp(ULSOptionsLibrary::LoadOptions().ParryStunMS,200,2000)/1000.;
+    if(B.bBoss)B.BossCycle.finished(Perfect,B.Duel.previous>=B.Duel.close);
+    B.Duel.finish(Used,Now,Perfect);
+    if(Perfect)UE_LOG(LogLSArmed,Log,TEXT("Perfect parry: enemy stagger %.3f sec"),Used.stagger);
+    BossGlow(B,GetDefault<ULSWeaponVisualSettings>(),0.f);
     if (auto* Graph=B.Graph.Get())
     {
         Graph->SetCombatVisualState(false,false,false);
@@ -123,6 +201,7 @@ void Finish(FLSArmedBot& B,const larpsouls::enemy::Rules& R,double Now,bool Perf
 
 void Release(FLSArmedBot& B,bool Resume)
 {
+    if(auto* Light=B.BossLight.Get())Light->DestroyComponent();
     if (auto* Sword=B.Sword.Get()) Sword->DestroyComponent();
     auto* P=B.Pawn.Get();
     if (!P) return;
@@ -261,7 +340,7 @@ void Sample(FLSArmedBot& B,ACharacter* Player,const FDamageCall& Call,const larp
     const auto Span=blade::clip(Prev,T,B.Duel.open,B.Duel.close);
     if (!Span || B.Duel.spent || A.ContainsNaN() || Z.ContainsNaN() ||
         !blade::continuous(Elapsed,FVector::Dist(Start,End),A.GetRotation().AngularDistance(Z.GetRotation())) ||
-        (T-Prev)*R.duration>.125) return;
+        (T-Prev)*B.ActiveDuration>.125) return;
 
     const auto PoseAt=[&](double U)
     {
@@ -321,12 +400,39 @@ void Sample(FLSArmedBot& B,ACharacter* Player,const FDamageCall& Call,const larp
             }
             if (Factor>0.f && Factor<=1.f && IsValid(Player))
             {
-                Call.Amount->SetFloatingPointPropertyValue(Call.Amount->ContainerPtrToValuePtr<void>(Addr),Damage*Factor);
+                Call.Amount->SetFloatingPointPropertyValue(Call.Amount->ContainerPtrToValuePtr<void>(Addr),Damage*Factor*B.ActiveDamageScale);
                 Player->ProcessEvent(Call.Fn,Addr);
             }
             return;
         }
     }
+}
+
+bool StartStrike(FLSArmedBot& B,ACharacter* Player,const larpsouls::enemy::Rules& R,const ULSWeaponVisualSettings* S,double Now)
+{
+    auto* P=B.Pawn.Get();auto* Graph=B.Graph.Get();
+    const auto Move=B.BossCycle.peek();const auto Spec=boss::profile(Move);
+    const bool Medium=B.bBoss&&Spec.medium;
+    const bool Alt=!Medium&&(B.bBoss?Spec.alternate:(B.Duel.serial%2)!=0)&&Graph->HasAlternateAttack()&&
+        S->AuthoredNormalAlternate.StartsWith(TEXT("GS_"));
+    auto* Clip=Graph->AttackClip(Medium,Alt);
+    const double Open=Medium?boss::medium_open:(Alt?S->AuthoredAlternateOpen:S->AuthoredNormalOpen);
+    const double Close=Medium?boss::medium_close:(Alt?S->AuthoredAlternateClose:S->AuthoredNormalClose);
+    const double Duration=B.bBoss?Spec.duration:R.duration;
+    if(!Clip||!(Open>0&&Open<Close&&Close<1))return false;
+    auto* M=Graph->PlaySlotAnimationAsDynamicMontage(Clip,ULSSwordAnimInstance::SwordSlot,
+        .04f,.08f,float(Clip->GetPlayLength()/Duration),1,0.f,0.f);
+    if(!M)return false;
+    if(!B.Duel.begin(Now,Open,Close)){Graph->Montage_Stop(.04f,M);return false;}
+    B.ActiveDuration=Duration;B.ActiveCooldown=B.bBoss?Spec.cooldown:R.cooldown;B.ActiveDamageScale=B.bBoss?Spec.damage:1.;
+    if(B.bBoss)B.BossCycle.started();
+    B.Swing=M;B.Victim=Player;
+    B.LastGrip=Grip(B,S);B.LastBody=P->GetActorLocation();B.SampleTime=Now;
+    Graph->SetCombatVisualState(false,false,true);
+    UE_LOG(LogLSArmed,Log,TEXT("%s strike %llu %s windup %.3f sec%s"),
+        *P->GetName(),static_cast<unsigned long long>(B.Duel.serial),*Clip->GetName(),Open*Duration,
+        B.bBoss?TEXT(" (Ashen Warden)"):TEXT(""));
+    return true;
 }
 
 void Think(FLSArmedBot& B,ACharacter* Player,const FDamageCall& Call,const larpsouls::enemy::Rules& R,
@@ -342,11 +448,30 @@ void Think(FLSArmedBot& B,ACharacter* Player,const FDamageCall& Call,const larps
         if (B.Brain->IsRunning()) B.Brain->StopLogic(TEXT("LSArmed exclusive control"));
         AI->StopMovement();
         Finish(B,R,Now,false);
+        if(B.ChargeUntil>=0.){B.ChargeUntil=-1.;Graph->SetCombatVisualState(false,false,false);BossGlow(B,S,0.f);}
         return;
     }
     if (B.Duel.running)
     {
         Sample(B,Player,Call,R,S,Now,Damage);
+        return;
+    }
+    if(B.ChargeUntil>=0.)
+    {
+        AI->StopMovement();
+        if(Graph->IsAnyMontagePlaying()||B.Victim.Get()!=Player)
+        {
+            B.ChargeUntil=-1.;Graph->SetCombatVisualState(false,false,false);BossGlow(B,S,0.f);
+            return;
+        }
+        if(Now<B.ChargeUntil)
+        {
+            BossGlow(B,S,float(.25+.75*(1.-(B.ChargeUntil-Now)/boss::charge_seconds)));
+            return;
+        }
+        B.ChargeUntil=-1.;
+        if(!StartStrike(B,Player,R,S,Now)){Graph->SetCombatVisualState(false,false,false);BossGlow(B,S,0.f);}
+        else BossGlow(B,S,1.f);
         return;
     }
     if (Graph->IsAnyMontagePlaying() || B.Duel.stage(Now)==Stage::Stagger)
@@ -391,21 +516,14 @@ void Think(FLSArmedBot& B,ACharacter* Player,const FDamageCall& Call,const larps
         return;
     }
     if (Task!=Plan::Strike) return;
-    const bool Alt=(B.Duel.serial%2)!=0 && Graph->HasAlternateAttack() &&
-        S->AuthoredNormalAlternate.StartsWith(TEXT("GS_"));
-    auto* Clip=Graph->AttackClip(false,Alt);
-    const double Open=Alt?S->AuthoredAlternateOpen:S->AuthoredNormalOpen;
-    const double Close=Alt?S->AuthoredAlternateClose:S->AuthoredNormalClose;
-    if (!Clip || !(Open>0 && Open<Close && Close<1)) return;
-    auto* M=Graph->PlaySlotAnimationAsDynamicMontage(Clip,ULSSwordAnimInstance::SwordSlot,
-        .04f,.08f,float(Clip->GetPlayLength()/R.duration),1,0.f,0.f);
-    if (!M) return;
-    if (!B.Duel.begin(Now,Open,Close)) { Graph->Montage_Stop(.04f,M); return; }
-    B.Swing=M; B.Victim=Player;
-    B.LastGrip=Grip(B,S); B.LastBody=P->GetActorLocation(); B.SampleTime=Now;
-    Graph->SetCombatVisualState(false,false,true);
-    UE_LOG(LogLSArmed,Log,TEXT("%s strike %llu %s windup %.3f sec"),
-        *P->GetName(),static_cast<unsigned long long>(B.Duel.serial),*Clip->GetName(),Open*R.duration);
+    if(B.bBoss&&boss::profile(B.BossCycle.peek()).charge)
+    {
+        B.ChargeUntil=Now+boss::charge_seconds;B.Victim=Player;
+        Graph->SetCombatVisualState(false,true,false);BossGlow(B,S,.25f);
+        UE_LOG(LogLSArmed,Log,TEXT("Ashen Warden: charged sword skill windup %.2f sec"),boss::charge_seconds);
+        return;
+    }
+    StartStrike(B,Player,R,S,Now);
 }
 } // namespace LSArmed
 
@@ -456,7 +574,11 @@ void ULSArmedEnemies::AfterActors(UWorld* World,ELevelTick TickType,float DeltaS
             if (!LSArmed::Alive(Candidate,TEXT("BP_CombatEnemy_C")) ||
                 Bots.ContainsByPredicate([Candidate](const TSharedPtr<FLSArmedBot>& Item)
                     { return Item->Pawn.Get()==Candidate; })) continue;
-            if (auto Bot=LSArmed::Claim(Candidate,S)) Bots.Add(Bot);
+            if (auto Bot=LSArmed::Claim(Candidate,S))
+            {
+                if(bMiniBossEnabled&&(!bBossClaimed||Candidate->ActorHasTag(FName(TEXT("LSMiniBoss"))))&&LSArmed::PromoteBoss(*Bot,S))bBossClaimed=true;
+                Bots.Add(Bot);
+            }
             else if (!bWarned)
             {
                 bWarned=true;
