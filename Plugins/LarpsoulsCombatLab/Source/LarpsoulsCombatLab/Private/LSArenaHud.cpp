@@ -177,8 +177,7 @@ int32 ULSArenaHud::NativePaint(const FPaintArgs& Args, const FGeometry& Geometry
     const auto* S = GetDefault<ULSArenaHudSettings>();
     const float Unit = float(FMath::Min(Size.X/1920., Size.Y/1080.));
     const float Scale = Unit * FMath::Clamp(S->Scale,.5f,2.f);
-    const FLinearColor Ink(.006f,.011f,.018f,.88f);
-    const FLinearColor Rim(.76f,.84f,.68f,.83f);
+    const FLinearColor Ink(.006f,.011f,.018f,.95f);
     const FSlateBrush* White = FCoreStyle::Get().GetBrush(TEXT("WhiteBrush"));
     auto Rect = [&](int32 Z, float L, float T, float Width, float Height, FLinearColor Color)
     {
@@ -189,25 +188,72 @@ int32 ULSArenaHud::NativePaint(const FPaintArgs& Args, const FGeometry& Geometry
     };
     auto Bar = [&](float L, float T, float W, float H, float Fraction, int32 Z)
     {
-        // Three nested silhouettes. Clip the fill against a fixed track, so the
-        // shoulder stays still as HP crosses the bevel.
-        const float Stroke = H * .065f;
-        for (int32 Pass=0; Pass<3; ++Pass)
+        const float Stroke = H*.075f;
+        const float InnerH=H-4*Stroke, InnerW=W-4*Stroke;
+        const float Shoulder=static_cast<float>(ls_hud::shoulder_fraction(InnerW,InnerH));
+        const float Critical=FMath::Min(S->CriticalFraction,Shoulder-.09f);
+        const float WarningMix=ls_hud::smoothstep(Shoulder,Shoulder+.09f,Fraction);
+        const float CriticalMix=ls_hud::smoothstep(Critical,Critical+.07f,Fraction);
+        const FLinearColor Tint=FMath::Lerp(S->HealthCritical,FMath::Lerp(S->HealthWarning,S->Health,WarningMix),CriticalMix);
+        const float Cut=static_cast<float>(ls_hud::diagonal_cut(Fraction,InnerW,InnerH));
+        // Outer silhouette: drop shadow, dark rim, light bevel and recessed
+        // track. The fill is physically clipped to a single 45-degree edge.
+        constexpr int32 Rows=48;
+        for(int32 Pass=0;Pass<5;++Pass)
         {
-            const float Inset = Pass * Stroke;
-            const float Inner = H - 2*Inset;
-            const float Span = W - 2*Inset;
-            const FLinearColor Color = Pass==0 ? Rim : Pass==1 ? Ink : S->Health;
-            for (int32 Row=0; Row<16; ++Row)
+            const float Inset=Pass<2?0.f:(Pass==2?Stroke*.45f:Pass==3?Stroke*1.35f:Stroke*2.f);
+            const float Inner=H-2*Inset, Span=W-2*Inset;
+            const float Offset=Pass==0?Stroke*.8f:0.f;
+            for(int32 Row=0;Row<Rows;++Row)
             {
-                const float Depth = (Row+.5f)/16.f;
-                const float End = ls_hud::edge(Depth,Span,Inner);
-                const float Width = Pass==2 ? FMath::Min(Span*Fraction,End) : End;
-                FLinearColor Shade = Color;
-                if (Pass==2) { Shade.R *= 1.1f-.3f*Depth; Shade.G *= 1.1f-.3f*Depth; }
-                Rect(Z+Pass,L+Inset,T+Inset+Inner*Row/16,Width,Inner/16,Shade);
+                const float Depth=(Row+.5f)/Rows;
+                const float End=ls_hud::edge(Depth,Span,Inner);
+                const float Width=Pass==4?FMath::Clamp(Cut-Depth*Inner,0.f,End):End;
+                FLinearColor Shade;
+                switch(Pass)
+                {
+                    case 0:Shade=FLinearColor(0,0,0,.55f);break;
+                    case 1:Shade=FLinearColor(.012f,.018f,.022f,.98f);break;
+                    case 2:Shade=FMath::Lerp(FLinearColor(.84f,.92f,.79f,.98f),FLinearColor(.11f,.17f,.12f,.98f),Depth);break;
+                    case 3:Shade=FMath::Lerp(FLinearColor(.018f,.027f,.025f,.95f),FLinearColor(.085f,.105f,.095f,.95f),Depth);break;
+                    default:
+                    {
+                        const float Gloss=Depth<.16f?1.35f:(Depth<.38f?1.12f:FMath::Lerp(.95f,.58f,(Depth-.38f)/.62f));
+                        Shade=Tint*Gloss;Shade.A=1.f;break;
+                    }
+                }
+                Rect(Z+Pass,L+Inset+Offset,T+Inset+Offset+Inner*Row/Rows,Width,Inner/Rows,Shade);
             }
         }
+    };
+    // Draw a single continuous stamina strip following the HP shelf, rather
+    // than a detached rectangle. Trim by path length for uniform depletion.
+    auto Stamina = [&](float L,float T,float W,float H,float Fraction,int32 Z)
+    {
+        const float Gap=H*.135f;
+        const double Shelf=.64*H;
+        TArray<FVector2D> Path={FVector2D(L,T+H+Gap),FVector2D(L+ls_hud::edge(1.f,W,H),T+H+Gap),
+            FVector2D(L+.57*W,T+Shelf+Gap),FVector2D(L+W-.65*Shelf,T+Shelf+Gap)};
+        auto Line=[&](int32 Level,const TArray<FVector2D>& P,float Thickness,FLinearColor Color)
+        {
+            if(P.Num()>1)FSlateDrawElement::MakeLines(List,Base+Level,Geometry.ToPaintGeometry(),P,ESlateDrawEffect::None,Color,true,Thickness);
+        };
+        Line(Z,Path,H*.25f,Ink);
+        Line(Z+1,Path,H*.18f,FLinearColor(.09f,.15f,.23f,1.f));
+        float Length=0.f;
+        for(int32 I=1;I<Path.Num();++I)Length+=FVector2D::Distance(Path[I-1],Path[I]);
+        double Remaining=Length*FMath::Clamp(Fraction,0.f,1.f);
+        TArray<FVector2D> Fill{Path[0]};
+        for(int32 I=1;I<Path.Num()&&Remaining>0.;++I)
+        {
+            const double Segment=FVector2D::Distance(Path[I-1],Path[I]);
+            if(Segment<=KINDA_SMALL_NUMBER)continue;
+            Fill.Add(FMath::Lerp(Path[I-1],Path[I],FMath::Min(Remaining/Segment,1.)));
+            Remaining-=Segment;
+        }
+        Line(Z+2,Fill,H*.145f,S->Stamina);
+        for(auto& V:Fill)V.Y-=H*.035f;
+        Line(Z+3,Fill,H*.045f,FMath::Lerp(S->Stamina,FLinearColor::White,.55f));
     };
 
     const float Width = 342*Scale;
@@ -225,11 +271,12 @@ int32 ULSArenaHud::NativePaint(const FPaintArgs& Args, const FGeometry& Geometry
         FVector2D Pixel;
         if (!PC->ProjectWorldLocationToScreen(Anchor,Pixel,false)) continue;
         const FVector2D Center(Pixel.X*Size.X/X, Pixel.Y*Size.Y/Y);
-        const float K = Scale*FMath::Clamp(750.f/FMath::Max(1.f,float(FVector::Distance(Eye,Anchor))),.58f,1.15f);
-        const float Half = 56*K;
-        if (Center.X < Half || Center.X+Half > Size.X || Center.Y < 10*K || Center.Y > Size.Y) continue;
+        const float K=Scale*ls_hud::enemy_scale(static_cast<float>(FVector::Distance(Eye,Anchor)),S->RangeCm,S->DistanceScaleVariation);
+        const float Half=S->EnemyBarWidth*.5f*K;
+        const float Height=S->EnemyBarHeight*K;
+        if (Center.X < Half || Center.X+Half > Size.X || Center.Y < Height || Center.Y > Size.Y) continue;
         if (Center.X+Half >= Left && Center.X-Half <= Left+Width &&
-            Center.Y >= Top && Center.Y-10*K <= Top+38*Scale) continue;
+            Center.Y >= Top && Center.Y-Height <= Top+38*Scale) continue;
         FCollisionQueryParams Query(SCENE_QUERY_STAT(LSHudSight),true,PC->GetPawn());
         Query.AddIgnoredActor(A);
         auto Blocked = [&](FVector End)
@@ -237,11 +284,10 @@ int32 ULSArenaHud::NativePaint(const FPaintArgs& Args, const FGeometry& Geometry
             return GetWorld()->LineTraceTestByChannel(Eye,End,ECC_Visibility,Query);
         };
         if (Blocked(Anchor) || Blocked(Crown-FVector::UpVector*20.)) continue;
-        Bar(Center.X-Half,Center.Y-10*K,Half*2,10*K,E.Fill,1);
+        Bar(Center.X-Half,Center.Y-Height,Half*2,Height,E.Fill,1);
     }
-    Bar(Left,Top,Width,26*Scale,Hp,4);
-    Rect(7,Left,Top+29*Scale,Width,7*Scale,Ink);
-    Rect(8,Left+Scale,Top+30*Scale,(Width-2*Scale)*Sp,5*Scale,S->Stamina);
+    Stamina(Left,Top,Width,26*Scale,Sp,6);
+    Bar(Left,Top,Width,26*Scale,Hp,10);
     if (S->bReticle)
     {
         const float Alpha = FMath::Clamp(S->Opacity,0.f,1.f);
@@ -260,8 +306,8 @@ int32 ULSArenaHud::NativePaint(const FPaintArgs& Args, const FGeometry& Geometry
                 const float CX = Size.X*.5, CY = Size.Y*.5;
                 for (float Offset : {-Outer-Pad, Gap-Pad})
                 {
-                    Rect(9+Pass,CX+Offset,CY-HalfStroke,Length,2*HalfStroke,Color);
-                    Rect(9+Pass,CX-HalfStroke,CY+Offset,2*HalfStroke,Length,Color);
+                    Rect(15+Pass,CX+Offset,CY-HalfStroke,Length,2*HalfStroke,Color);
+                    Rect(15+Pass,CX-HalfStroke,CY+Offset,2*HalfStroke,Length,Color);
                 }
                 continue;
             }
@@ -269,9 +315,9 @@ int32 ULSArenaHud::NativePaint(const FPaintArgs& Args, const FGeometry& Geometry
             {
                 const float V = (I-3.5f)*.25f;
                 const float Half = R*FMath::Sqrt(1-V*V);
-                Rect(9+Pass,Size.X*.5-Half,Size.Y*.5-R+I*R*.25f,2*Half,R*.25f,Color);
+                Rect(15+Pass,Size.X*.5-Half,Size.Y*.5-R+I*R*.25f,2*Half,R*.25f,Color);
             }
         }
     }
-    return Base+10;
+    return Base+16;
 }

@@ -14,16 +14,22 @@ class ULSArenaHudSettings final : public UDeveloperSettings
     GENERATED_BODY()
 public:
     UPROPERTY(Config, EditAnywhere, Category="Layout") bool bEnabled = true;
-    UPROPERTY(Config, EditAnywhere, Category="Layout") FVector2D Margin = FVector2D(44, 76);
+    UPROPERTY(Config, EditAnywhere, Category="Layout") FVector2D Margin = FVector2D(24, 20);
     UPROPERTY(Config, EditAnywhere, Category="Layout", meta=(ClampMin="0.5",ClampMax="2")) float Scale = 1;
     UPROPERTY(Config, EditAnywhere, Category="Layout") FLinearColor Health = FLinearColor(.33f,.85f,.035f);
     UPROPERTY(Config, EditAnywhere, Category="Layout") FLinearColor Stamina = FLinearColor(.025f,.33f,1.f);
-    UPROPERTY(Config, EditAnywhere, Category="Layout", meta=(ClampMin="0")) float Response = 22;
+    UPROPERTY(Config, EditAnywhere, Category="Layout", meta=(ClampMin="0")) float Response = 15;
+    UPROPERTY(Config, EditAnywhere, Category="Layout") FLinearColor HealthWarning = FLinearColor(1.f,.63f,.025f);
+    UPROPERTY(Config, EditAnywhere, Category="Layout") FLinearColor HealthCritical = FLinearColor(.92f,.025f,.035f);
+    UPROPERTY(Config, EditAnywhere, Category="Layout", meta=(ClampMin=".01",ClampMax=".50")) float CriticalFraction = .20f;
     UPROPERTY(Config, EditAnywhere, Category="Enemies") bool bShowEnemies = true;
     UPROPERTY(Config, EditAnywhere, Category="Enemies", meta=(ClampMin="0")) float RangeCm = 2200;
     UPROPERTY(Config, EditAnywhere, Category="Enemies", meta=(ClampMin="0")) float EngageCm = 600;
     UPROPERTY(Config, EditAnywhere, Category="Enemies", meta=(ClampMin="0")) float DamageSeconds = 4;
     UPROPERTY(Config, EditAnywhere, Category="Enemies") float HeadOffsetCm = 18;
+    UPROPERTY(Config, EditAnywhere, Category="Enemies", meta=(ClampMin="0",ClampMax=".25")) float DistanceScaleVariation = .07f;
+    UPROPERTY(Config, EditAnywhere, Category="Enemies", meta=(ClampMin="80",ClampMax="240")) float EnemyBarWidth = 144.f;
+    UPROPERTY(Config, EditAnywhere, Category="Enemies", meta=(ClampMin="8",ClampMax="32")) float EnemyBarHeight = 15.f;
     UPROPERTY(Config, EditAnywhere, Category="Reticle") bool bReticle = true;
     UPROPERTY(Config, EditAnywhere, Category="Reticle") bool bDot = false;
     UPROPERTY(Config, EditAnywhere, Category="Reticle", meta=(ClampMin="1",ClampMax="16")) float DotDiameter = 4;
