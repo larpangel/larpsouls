@@ -22,8 +22,10 @@ public:
     void SetCombatVisualState(bool bSprint,bool bCharge,bool bAttack);
     bool HasDefensePose() const { return DefensePose!=nullptr; }
     void SetDefenseVisualState(bool bHeld,float SuccessAge);
+    const UAnimSequence* SteelClip() const { return SteelSource.Get(); }
+    void SetSteelSource(UAnimSequence* Clip);
     // HandWorld is the right hand bone at the instant of steel contact.
-    void BeginSteelContact(const FTransform& HandWorld,const FVector& OutwardWorld,float HoldSeconds,float RetreatCM);
+    void BeginSteelContact(const FTransform& HandWorld,const FVector& OutwardWorld,float HoldSeconds,float RetreatCM,double Phase);
     void DrawSteelError() const;
     FVector SteelTarget() const;
     void CancelSteelContact(){SteelAge=1.f;}
@@ -42,7 +44,8 @@ private:
     bool bSprintVisual=false,bChargeVisual=false,bAttackVisual=false;
     FTransform SteelWorld=FTransform::Identity,SteelGrip=FTransform::Identity;
     FVector SteelOut=FVector::ZeroVector;
-    FQuat SteelPose[6]{};
+    UPROPERTY(Transient) TObjectPtr<UAnimSequence> SteelSource;
+    double SteelPhase=-1.,SteelPitch=0.;
     float SteelAge=1.f,SteelHold=0.f,SteelTravel=0.f;
     bool bSteelTwoHands=false;
 };

@@ -1,6 +1,7 @@
 #include "LSArenaBridge.h"
 #include "LSArenaHud.h"
 #include "LSArmedEnemies.h"
+#include "LSBladeArc.h"
 #include "LSSwordAnimInstance.h"
 #include "LSWeaponVisualSettings.h"
 #include "LSFirstPersonSwordViewModel.h"
@@ -877,7 +878,7 @@ bool ULSArenaBridge::StartSlash(bool bSkill,float Fraction)
     EndDefense();
     State->bAlternateNext=!bSkill&&bAuthored&&!bAlternate;
     State->LastNormalAttackAt=bSkill?-100.:Now;
-    if(auto* Graph=Cast<ULSSwordAnimInstance>(Anim))Graph->CancelSteelContact();
+    if(auto* Graph=Cast<ULSSwordAnimInstance>(Anim))Graph->SetSteelSource(Sequence);
     State->SteelUntil=0.;
     ++State->SlashId;
     State->AttackMontage=Montage;State->bSkillSwing=bSkill;State->SkillFraction=Fraction;
@@ -913,7 +914,7 @@ bool ULSArenaBridge::StartSlash(bool bSkill,float Fraction)
         if(auto* Armed=GetWorld()->GetSubsystem<ULSArmedEnemies>())
         {
             FLSSteelImpact Initial;
-            Armed->FindSteel(Pawn.Get(),State->SlashId,State->PreviousBlade,State->PreviousBlade,0.,0.,Initial);
+            Armed->FindSteel(Pawn.Get(),State->SlashId,FLSBladeArc(State->PreviousBlade,State->PreviousBlade),0.,0.,Initial);
         }
     UE_LOG(LogTemp,Log,TEXT("LSArena: weighted slash %s %s clip=%s aimPitch=%.1f"),bSkill?TEXT("skill"):TEXT("normal"),bMoving?TEXT("moving"):TEXT("planted"),*Sequence->GetName(),Controller->GetControlRotation().GetNormalized().Pitch);
     return true;
@@ -1101,9 +1102,13 @@ void ULSArenaBridge::UpdateSlash(float DeltaTime)
     if(Normalized<PreviousNormalized){Diag.StopReason=TEXT("montage_rewind");StopSlash();return;}
 
     const auto Interval=blade::clip(PreviousNormalized,Normalized,State->ActiveOpen,State->ActiveClose);
+    FLSBladeArc Arc(Prev,Current);
+    if(Interval&&S->HandSocket==TEXT("hand_r"))
+        if(auto* Graph=Cast<ULSSwordAnimInstance>(Anim))
+            Arc.Refine(Graph->SteelClip(),Sword->GetRelativeTransform(),PreviousNormalized,Normalized);
     FLSSteelImpact Steel;
     auto* Armed=GetWorld()->GetSubsystem<ULSArmedEnemies>();
-    if(Armed)Armed->FindSteel(Pawn.Get(),State->SlashId,Prev,Current,
+    if(Armed)Armed->FindSteel(Pawn.Get(),State->SlashId,Arc,
         Interval?Interval->begin:0.,Interval?Interval->end:0.,Steel);
     const double GuardAt=Steel.Time;
     if(!Interval)
@@ -1129,7 +1134,7 @@ void ULSArenaBridge::UpdateSlash(float DeltaTime)
         Diag.MaxPoseAngle=FMath::Max(Diag.MaxPoseAngle,FMath::RadiansToDegrees(PoseAngle));
         Diag.MaxActorTravel=FMath::Max(Diag.MaxActorTravel,ActorTravel);
     }
-    if(!blade::continuous(DeltaTime,ActorTravel,PoseAngle)||PoseElapsed>.125)
+    if(!blade::continuous(DeltaTime,ActorTravel,Arc.MaxAngle())||PoseElapsed>.125)
     {
         if(Diag.Mode)
         {
@@ -1146,15 +1151,10 @@ void ULSArenaBridge::UpdateSlash(float DeltaTime)
             FMath::Lerp(A.GetLocation(),B.GetLocation(),Alpha),
             FMath::Lerp(A.GetScale3D(),B.GetScale3D(),Alpha));
     };
-    const FTransform A=Blend(Prev,Current,Interval->begin);
-    const FTransform B=Blend(Prev,Current,Interval->end);
+    const FTransform A=Arc.At(Interval->begin),B=Arc.At(Interval->end);
     const double Extent=FMath::Max(State->BladeBaseLocal.Size(),State->BladeTipLocal.Size());
-    const double Scale=FMath::Max(A.GetScale3D().GetAbsMax(),B.GetScale3D().GetAbsMax());
-    // Translation plus rotational arc plus scale change, an upper bound on
-    // displacement of any point of this rigid, linearly interpolated blade.
-    const double Travel=FVector::Dist(A.GetLocation(),B.GetLocation())+
-        Extent*(Scale*A.GetRotation().AngularDistance(B.GetRotation())+(B.GetScale3D()-A.GetScale3D()).GetAbsMax());
-    const int32 Steps=blade::subdivisions(Travel,State->SweepRadius);
+    double Travel=0.;
+    const int32 Steps=Arc.Steps(Interval->begin,Interval->end,Extent,State->SweepRadius,Travel);
     if(Diag.Mode)Diag.MaxTravel=FMath::Max(Diag.MaxTravel,Travel);
     if(!Steps){if(Diag.Mode){++Diag.BudgetSkips;Diag.Draw(GetWorld(),B.TransformPosition(State->BladeBaseLocal),B.TransformPosition(State->BladeTipLocal),State->SweepRadius,FColor(160,0,255));}State->TrailSamples.Reset();return;}
     if(Diag.Mode){++Diag.QueriedFrames;Diag.QueriedSeconds+=(Interval->end-Interval->begin)*PoseElapsed;}
@@ -1227,7 +1227,7 @@ void ULSArenaBridge::UpdateSlash(float DeltaTime)
     for(int32 Step=0;Step<=Steps;++Step)
     {
         const double Alpha=FMath::Lerp(Interval->begin,Interval->end,static_cast<double>(Step)/Steps);
-        if(Alpha>=GuardAt&&Armed&&Armed->CommitSteel(Pawn.Get(),Steel))
+        if(Alpha>=GuardAt&&Armed&&Armed->CommitSteel(Pawn.Get(),Steel,GuardPosition))
         {
             State->SteelUntil=GetWorld()->GetTimeSeconds()+Steel.Hold+.16;
             Diag.StopReason=Steel.Attacking?TEXT("attack_steel"):TEXT("guard_steel");
@@ -1236,7 +1236,7 @@ void ULSArenaBridge::UpdateSlash(float DeltaTime)
             StopSlash();
             return;
         }
-        const FTransform Pose=Blend(Prev,Current,Alpha);
+        const FTransform Pose=Arc.At(Alpha);
         const FTransform Body=Blend(PrevPawn,CurrentPawn,Alpha);
         const FVector Base=Pose.TransformPosition(State->BladeBaseLocal),Tip=Pose.TransformPosition(State->BladeTipLocal);
         const FVector LocalBase=Body.InverseTransformPosition(Base),LocalTip=Body.InverseTransformPosition(Tip);
@@ -1333,8 +1333,8 @@ void ULSArenaBridge::UpdateSlash(float DeltaTime)
                 const double Along=Axis.SizeSquared()>1e-6?FMath::Clamp(FVector::DotProduct(Point-Base,Axis)/Axis.SizeSquared(),0.,1.):.5;
                 const FVector Local=FMath::Lerp(State->BladeBaseLocal,State->BladeTipLocal,Along);
                 const double H=FMath::Max(.001,(Interval->end-Interval->begin)/FMath::Max(1,Steps));
-                const FVector Tangent=Blend(Prev,Current,FMath::Min(Interval->end,Alpha+H)).TransformPosition(Local)-
-                    Blend(Prev,Current,FMath::Max(Interval->begin,Alpha-H)).TransformPosition(Local);
+                const FVector Tangent=Arc.At(FMath::Min(Interval->end,Alpha+H)).TransformPosition(Local)-
+                    Arc.At(FMath::Max(Interval->begin,Alpha-H)).TransformPosition(Local);
                 const auto Direction=larpsouls::combat::knockback::melee({Away.X,Away.Y},{Tangent.X,Tangent.Y});
                 Impulse=FVector(Direction.x,Direction.y,0.)*150.;
             }

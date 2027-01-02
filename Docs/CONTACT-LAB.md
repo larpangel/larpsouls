@@ -2,6 +2,21 @@
 
 Experimental branch based on 85c3293. The accepted build is unchanged. Attack clashes, reactive enemy guards and arm IK affect standalone gameplay here. The optional observer and native cut estimates remain separate.
 
+## Recorded pose cross-check
+
+Run `python CombatLab/tests/steel_pose_audit.py Saved/AuthoredPoseAudit.json` from the project root with NumPy and the local audit recording. The recording and authored clips stay local. This test reconstructs hand orientation from the recorded wrist and blade endpoints with the original grip offset. It assumes a stationary actor, zero aim pitch and 600 ms normal attack. The reference interpolates between the recording's 1% phase samples. It does not evaluate the live rig.
+
+The idle blade points 16–24 degrees below horizontal. The default idle and swing clips are unchanged. An 80 ms montage fade previously let the shoulder return to idle during a 140 ms bind. Pairing each active wrist sample with every idle shoulder sample put the most distant targets 68.73 cm (A) and 39.22 cm (B) beyond arm length. Matching the original planted clip at contact removes this geometric deficit before any recoil, actor motion, joint limits or blend. Moving characters use the existing upper-body overlay. The guard uses the same 144 ms pose as the guard graph. No additional arm reach is granted.
+
+The two normal clips can rotate the weapon by over 160 degrees between 30 FPS samples. LSBladeArc reads intermediate hand transforms from the original clips. It preserves both measured endpoints and interpolates the difference between clip and world motion. Each shorter interval retains its rotation safety check. Other clips and inconsistent transforms use the earlier path. Per-frame query work can increase on these fast turns. Player and enemy sweeps and steel checks share the refined path. The independent debug observer still sees only frame endpoints and may skip a contact the gameplay solver sees.
+
+| Stationary 30 FPS replay | A | B |
+|---|---:|---:|
+| Peak step before / after | 162.4° / 25.5° | 171.5° / 23.4° |
+| 95th percentile blade-axis error before / after | 32.86° / 0.96° | 24.04° / 1.02° |
+
+The offline test covers 101 contact phases and 21 offsets within a frame per clip per FPS. At 120 and 240 FPS these 600 ms swings keep the original sampling. The 30 FPS figures describe interpolated recorded poses, not measured in-game accuracy. Both full link and PIE remain unverified. Check offhand placement, movement, actual tip clearance and timing in both views before merging.
+
 ## Two attacking blades and arm IK
 
 Build this branch separately with the accepted assets and a full Development Editor rebuild. Start standalone PIE with one armed opponent. No new clips, physics assets or skeleton edits are required. The default is `ls.SteelClash 1`.
@@ -17,11 +32,11 @@ The armed subsystem runs player post-actor sampling before advancing enemy swing
 
 The model uses relative contact velocity, lever arms and an approximate uniform blade inertia. Balanced slow crossed blades can hold for 140 ms. Glancing blades keep some tangential slide. A hard impact withdraws each grip according to its leverage. Guard interception uses a smaller withdrawal on the defending side. Both actors use the same contact instant. The normal impact sound and camera settings still apply.
 
-The solver reconstructs each hand_r world transform from the interpolated weapon and its actual attachment offset. It uses the evaluated arm rotations as a reference after the existing animation, aim and guard layers. The shoulder can swing by up to 42 degrees from that reference. The elbow follows the current bend plane, targets 3 to 145 degrees of flexion and limits the change to 65 degrees. Wrist correction is capped at 32 degrees. A nearby left hand (under 28 cm) follows the captured grip relative to the solved right hand. Root, legs, spine and bone lengths stay authored. The world target withdraws with critical damping and blends back over 160 ms. Airborne frames, large time gaps, new attacks, dodge, defense, input reset and higher priority reactions can override the correction.
+The solver reconstructs each hand_r world transform from the interpolated weapon and its actual attachment offset. It uses the contact-phase clip, captured aim pitch and existing guard pose as references. The shoulder can swing by up to 42 degrees from that reference. The elbow follows the current bend plane, targets 3 to 145 degrees of flexion and limits the change to 65 degrees. Wrist correction is capped at 32 degrees. A nearby left hand (under 28 cm) follows the captured grip relative to the solved right hand. Root, legs, spine and bone lengths stay authored. The world target withdraws with critical damping and blends back over 160 ms. Airborne frames, large time gaps, new attacks, dodge, defense, input reset and higher priority reactions can override the correction.
 
 ### Limits
 
-This is a short kinematic response, not a persistent physics joint. The first corrected pose is evaluated after detection. Crossings can be visible for a frame. The model cannot guarantee separation beyond arm reach or when a later motion brings the blades together. The current pose supplies the elbow reference even when contact was between frames. A nearby free hand can be misidentified as gripping. Initial overlaps, invalid samples, unresolvable sweeps and missing arm chains do not generate new physical constraints. Only active player versus armed enemy swings and raised enemy guards participate. Walls still use line checks. There is no general crowd solver or multiplayer authority here.
+This is a short kinematic response, not a persistent physics joint. The first corrected pose is evaluated after detection. Crossings can be visible for a frame. The model cannot guarantee separation beyond arm reach or when a later motion brings the blades together. The offhand grip offset still comes from the evaluated frame. A nearby free hand can be misidentified as gripping. Initial overlaps, invalid samples, unresolvable sweeps and missing arm chains do not generate new physical constraints. Only active player versus armed enemy swings and raised enemy guards participate. Walls still use line checks. There is no general crowd solver or multiplayer authority here.
 
 ### Verification
 

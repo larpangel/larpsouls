@@ -28,9 +28,9 @@ public:
     UPROPERTY(Config) float CooldownSeconds = .26f;
     UPROPERTY(Config) float StaggerSeconds = .85f;
     UPROPERTY(Config) float Damage = 1.f;
-    void FindSteel(class ACharacter* Player,uint64 Swing,const FTransform& Prev,const FTransform& Current,
+    void FindSteel(class ACharacter* Player,uint64 Swing,const struct FLSBladeArc& Arc,
                    double From,double To,struct FLSSteelImpact& Out);
-    bool CommitSteel(class ACharacter* Player,const struct FLSSteelImpact& Hit);
+    bool CommitSteel(class ACharacter* Player,const struct FLSSteelImpact& Hit,double PlayerPhase);
 private:
     void AfterActors(UWorld* World,ELevelTick TickType,float DeltaSeconds);
     TArray<TSharedPtr<FLSArmedBot>> Bots;
@@ -48,7 +48,7 @@ struct FLSSteelImpact
     TWeakPtr<FLSArmedBot> Bot;
     uint64 Serial=0;
     bool Attacking=false;
-    double Time=2.;
+    double Time=2.,EnemyPhase=-1.;
     FTransform HandA=FTransform::Identity,HandB=FTransform::Identity;
     FVector Point=FVector::ZeroVector,Normal=FVector::ZeroVector;
     FVector ShiftA=FVector::ZeroVector,ShiftB=FVector::ZeroVector;

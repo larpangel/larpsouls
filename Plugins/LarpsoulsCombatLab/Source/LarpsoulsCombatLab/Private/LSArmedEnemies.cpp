@@ -1,4 +1,5 @@
 #include "LSArmedEnemies.h"
+#include "LSBladeArc.h"
 #include "LSHitReaction.h"
 #include "LSArenaBridge.h"
 #include "LSSwordAnimInstance.h"
@@ -357,23 +358,16 @@ void Sample(FLSArmedBot& B,ACharacter* Player,const FDamageCall& Call,const larp
     const double Elapsed=Now-B.SampleTime;
     B.LastGrip=Z; B.LastBody=End; B.SampleTime=Now; B.Duel.previous=T;
     const auto Span=blade::clip(Prev,T,B.Duel.open,B.Duel.close);
+    FLSBladeArc Arc(A,Z);
+    if(Span&&S->HandSocket==TEXT("hand_r"))
+        Arc.Refine(Graph->SteelClip(),B.Sword->GetRelativeTransform(),Prev,T);
     if (!Span || B.Duel.spent || A.ContainsNaN() || Z.ContainsNaN() ||
-        !blade::continuous(Elapsed,FVector::Dist(Start,End),A.GetRotation().AngularDistance(Z.GetRotation())) ||
+        !blade::continuous(Elapsed,FVector::Dist(Start,End),Arc.MaxAngle()) ||
         (T-Prev)*B.ActiveDuration>.125) return;
 
-    const auto PoseAt=[&](double U)
-    {
-        return FTransform(FQuat::Slerp(A.GetRotation(),Z.GetRotation(),U).GetNormalized(),
-                          FMath::Lerp(A.GetLocation(),Z.GetLocation(),U),
-                          FMath::Lerp(A.GetScale3D(),Z.GetScale3D(),U));
-    };
-    const FTransform First=PoseAt(Span->begin), Last=PoseAt(Span->end);
     const double Extent=FMath::Max(B.ActiveBladeBase.Size(),B.ActiveBladeTip.Size());
-    const double Travel=FVector::Dist(First.GetLocation(),Last.GetLocation())+Extent*(
-        FMath::Max(First.GetScale3D().GetAbsMax(),Last.GetScale3D().GetAbsMax())*
-        First.GetRotation().AngularDistance(Last.GetRotation())+
-        (First.GetScale3D()-Last.GetScale3D()).GetAbsMax());
-    const int Steps=blade::subdivisions(Travel,B.ActiveSweepRadius);
+    double Travel=0.;
+    const int Steps=Arc.Steps(Span->begin,Span->end,Extent,B.ActiveSweepRadius,Travel);
     if (!Steps) return;
     auto* Bridge=W->GetSubsystem<ULSArenaBridge>();
     if (!Bridge || !Enemy->IsA(Call.Source->PropertyClass)) return;
@@ -390,7 +384,7 @@ void Sample(FLSArmedBot& B,ACharacter* Player,const FDamageCall& Call,const larp
         if(U>=B.SteelStop)return;
         const double SampleTime=FMath::Lerp(Prev,T,U);
         const FVector Body=FMath::Lerp(Start,End,U);
-        const FTransform Pose=PoseAt(U);
+        const FTransform Pose=Arc.At(U);
         const FVector Base=Pose.TransformPosition(B.ActiveBladeBase);
         const FVector Tip=Pose.TransformPosition(B.ActiveBladeTip);
         const double Distance=FVector::Dist(Body,Player->GetActorLocation());
@@ -446,7 +440,7 @@ bool StartStrike(FLSArmedBot& B,ACharacter* Player,const larpsouls::enemy::Rules
     if(!M)return false;
     if(!B.Duel.begin(Now,Open,Close)){Graph->Montage_Stop(.04f,M);return false;}
     B.SteelStop=2.;
-    Graph->CancelSteelContact();
+    Graph->SetSteelSource(Clip);
     B.ActiveDuration=Duration;B.ActiveCooldown=B.bBoss?Spec.cooldown:R.cooldown;B.ActiveDamageScale=B.bBoss?Spec.damage:1.;
     const auto Options=ULSOptionsLibrary::LoadOptions();
     B.ActiveBladeBase=S->BladeBaseLocal;
@@ -686,8 +680,8 @@ void ULSArmedEnemies::AfterActors(UWorld* World,ELevelTick TickType,float DeltaS
     }
 }
 
-void ULSArmedEnemies::FindSteel(ACharacter* Player,uint64 Swing,const FTransform& Prev,
-    const FTransform& Current,double From,double To,FLSSteelImpact& Out)
+void ULSArmedEnemies::FindSteel(ACharacter* Player,uint64 Swing,const FLSBladeArc& Arc,
+    double From,double To,FLSSteelImpact& Out)
 {
     namespace c=larpsouls::contact;
     if(!bEnabled||!IsValid(Player)||!Player->GetMesh())return;
@@ -710,8 +704,7 @@ void ULSArmedEnemies::FindSteel(ACharacter* Player,uint64 Swing,const FTransform
              Vec(A.TransformPosition(S->BladeBaseLocal)),Vec(A.TransformPosition(S->BladeTipLocal)),1.15};
         return true;
     };
-    c::Rod Attack;
-    const bool Active=From<To&&Blade(Prev,Current,Attack);
+    const bool Active=From<To&&Arc.MaxAngle()<=2.094396;
     for(const auto& Bot:Bots)
     {
         auto& B=*Bot;
@@ -727,9 +720,8 @@ void ULSArmedEnemies::FindSteel(ACharacter* Player,uint64 Swing,const FTransform
            !P->GetCharacterMovement()||!P->GetCharacterMovement()->IsMovingOnGround()||
            P->GetCharacterMovement()->GetRootMotionSource(FName(TEXT("LSEnemyKnockback"))).IsValid()||
            !LSArmed::Alive(P,TEXT("BP_CombatEnemy_C")))continue;
-        c::Rod Defense;
-        if(!Blade(Start,B.GuardGrip,Defense))continue;
-        c::SteelPair Pair{};
+        FLSBladeArc Other(Start,B.GuardGrip);
+        double Lo=From,Hi=To,EndPhase=-1.;
         const bool Attacking=B.Duel.running;
         if(Attacking)
         {
@@ -739,13 +731,14 @@ void ULSArmedEnemies::FindSteel(ACharacter* Player,uint64 Swing,const FTransform
                FMath::Abs((Now-B.SampleTime)-Dt)>.0001)continue;
             const double T=B.Graph->Montage_GetPosition(M)/M->GetPlayLength();
             const auto Span=LSArmed::blade::clip(B.Duel.previous,T,B.Duel.open,B.Duel.close);
+            if(Span&&S->HandSocket==TEXT("hand_r"))
+                Other.Refine(B.Graph->SteelClip(),B.Sword->GetRelativeTransform(),B.Duel.previous,T);
             if(!Span||(T-B.Duel.previous)*B.ActiveDuration>.125||
                !LSArmed::blade::continuous(Dt,FVector::Dist(B.LastBody,P->GetActorLocation()),
-                     Start.GetRotation().AngularDistance(B.GuardGrip.GetRotation())))continue;
-            const double Lo=FMath::Max(From,Span->begin),Hi=FMath::Min(To,Span->end);
+                     Other.MaxAngle()))continue;
+            Lo=FMath::Max(From,Span->begin);Hi=FMath::Min(To,Span->end);
             if(Lo>=Hi)continue;
-            Pair=c::clash(Attack,Defense,{Dt,Lo,Hi});
-            if(Pair.result==c::Result::Rest)continue;
+            EndPhase=T;
         }
         else
         {
@@ -753,32 +746,51 @@ void ULSArmedEnemies::FindSteel(ACharacter* Player,uint64 Swing,const FTransform
                B.Duel.stage(Now)!=larpsouls::enemy::Stage::Ready||B.Graph->IsAnyMontagePlaying())continue;
             const FVector Delta=Player->GetActorLocation()-P->GetActorLocation();
             if(FVector::DotProduct(P->GetActorForwardVector(),Delta.GetSafeNormal2D())<.5)continue;
-            Pair.hit=B.Reflex.intercept(Swing,Now,Dt,From,To,Attack,Defense);
-            Pair.hold=.045;Pair.retreatA=FMath::Clamp(Pair.hit.closing*.005,1.,7.);
-            Pair.retreatB=Pair.retreatA*.32;
         }
-        const auto& H=Pair.hit;
-        if(H.status!=c::Status::Impact||H.time>=Out.Time)continue;
-        const FVector Contact(H.point.x,H.point.y,H.point.z);
-        auto ClearPath=[&](ACharacter* Owner,const c::Rod& Rod)
+        if(Other.MaxAngle()>2.094396)continue;
+        const int32 Count=FMath::Max(Arc.N,Other.N);
+        c::SteelPair Pair{};
+        double Time=2.;
+        for(int32 I=0;I<Count;++I)
         {
-            const c::V G=Rod.m.center(H.time);
-            const FVector GripPoint(G.x,G.y,G.z);
+            const double L=FMath::Max(0.,Lo*Count-I),R=FMath::Min(1.,Hi*Count-I);
+            if(L>=R)continue;
+            const double L0=double(I)/Count,L1=double(I+1)/Count;
+            c::Rod Attack,Defense;
+            if(!Blade(Arc.At(L0),Arc.At(L1),Attack)||!Blade(Other.At(L0),Other.At(L1),Defense))break;
+            if(Attacking)
+            {
+                Pair=c::clash(Attack,Defense,{Dt/Count,L,R});
+                if(Pair.result==c::Result::Rest)continue;
+            }
+            else
+            {
+                Pair.hit=B.Reflex.intercept(Swing,Now-Dt*(1.-L1),Dt/Count,L,R,Attack,Defense);
+                if(Pair.hit.status!=c::Status::Impact)continue;
+                Pair.hold=.045;Pair.retreatA=FMath::Clamp(Pair.hit.closing*.005,1.,7.);
+                Pair.retreatB=Pair.retreatA*.32;
+            }
+            Time=(I+Pair.hit.time)/Count;
+            break;
+        }
+        if(Time>=Out.Time)continue;
+        const auto& H=Pair.hit;
+        const FVector Contact(H.point.x,H.point.y,H.point.z);
+        auto ClearPath=[&](ACharacter* Owner,const FLSBladeArc& Path)
+        {
+            const FVector GripPoint=Path.At(Time).GetLocation();
             return LSArmed::Clear(GetWorld(),P,Player,Owner->GetActorLocation(),GripPoint)&&
                 LSArmed::Clear(GetWorld(),P,Player,GripPoint,Contact);
         };
-        if(!ClearPath(Player,Attack)||!ClearPath(P,Defense))continue;
-        // Use the live hand-to-weapon transform, including the configured
-        // socket offset. Never treat the sword origin as the wrist.
-        auto HandAt=[&](ACharacter* Owner,const FTransform& A,const FTransform& Z)
+        if(!ClearPath(Player,Arc)||!ClearPath(P,Other))continue;
+        auto HandAt=[&](ACharacter* Owner,const FLSBladeArc& Path)
         {
             const FTransform Hand=Owner->GetMesh()->GetSocketTransform(TEXT("hand_r"),RTS_World);
-            const FTransform GripAt(FQuat::Slerp(A.GetRotation(),Z.GetRotation(),H.time).GetNormalized(),
-                FMath::Lerp(A.GetLocation(),Z.GetLocation(),H.time),Z.GetScale3D());
-            return Hand.GetRelativeTransform(Z)*GripAt;
+            return Hand.GetRelativeTransform(Path.P[Path.N])*Path.At(Time);
         };
-        Out.Bot=Bot;Out.Serial=B.Duel.serial;Out.Time=H.time;Out.Attacking=Attacking;
-        Out.HandA=HandAt(Player,Prev,Current);Out.HandB=HandAt(P,Start,B.GuardGrip);
+        Out.EnemyPhase=Attacking?FMath::Lerp(B.Duel.previous,EndPhase,Time):-1.;
+        Out.Bot=Bot;Out.Serial=B.Duel.serial;Out.Time=Time;Out.Attacking=Attacking;
+        Out.HandA=HandAt(Player,Arc);Out.HandB=HandAt(P,Other);
         Out.Normal=FVector(H.normal.x,H.normal.y,H.normal.z);Out.Point=Contact;
         Out.Hold=float(Pair.hold);
         Out.ShiftA=Out.Normal*Pair.retreatA+FVector(Pair.slipA.x,Pair.slipA.y,Pair.slipA.z);
@@ -789,7 +801,7 @@ void ULSArmedEnemies::FindSteel(ACharacter* Player,uint64 Swing,const FTransform
     }
 }
 
-bool ULSArmedEnemies::CommitSteel(ACharacter* Player,const FLSSteelImpact& Hit)
+bool ULSArmedEnemies::CommitSteel(ACharacter* Player,const FLSSteelImpact& Hit,double PlayerPhase)
 {
     const auto Bot=Hit.Bot.Pin();
     if(!Bot||!IsValid(Player)||!Player->GetMesh())return false;
@@ -805,15 +817,15 @@ bool ULSArmedEnemies::CommitSteel(ACharacter* Player,const FLSSteelImpact& Hit)
         B.Graph->SetDefenseVisualState(false,100.f);
     }
     B.SteelUntil=GetWorld()->GetTimeSeconds()+Hit.Hold+.16;
-    auto Respond=[&](ACharacter* Owner,const FTransform& Hand,const FVector& Shift)
+    auto Respond=[&](ACharacter* Owner,const FTransform& Hand,const FVector& Shift,double Phase)
     {
         auto* Mesh=Owner->GetMesh();
         if(Mesh->GetBoneIndex(TEXT("hand_r"))==INDEX_NONE)return;
         if(auto* Anim=Cast<ULSSwordAnimInstance>(Mesh->GetAnimInstance()))
-            Anim->BeginSteelContact(Hand,Shift.GetSafeNormal(),Hit.Hold,float(Shift.Size()));
+            Anim->BeginSteelContact(Hand,Shift.GetSafeNormal(),Hit.Hold,float(Shift.Size()),Phase);
     };
-    Respond(Player,Hit.HandA,Hit.ShiftA);
-    Respond(P,Hit.HandB,Hit.ShiftB);
+    Respond(Player,Hit.HandA,Hit.ShiftA,PlayerPhase);
+    Respond(P,Hit.HandB,Hit.ShiftB,Hit.EnemyPhase);
     if(LSArmed::Clashes.GetValueOnGameThread()>=2)
         UE_LOG(LogLSArmed,Log,TEXT("steel %s vs %s t=%.4f hold=%.3f wrist cm=%.2f/%.2f"),
             Hit.Label,*P->GetName(),Hit.Time,Hit.Hold,Hit.ShiftA.Size(),Hit.ShiftB.Size());

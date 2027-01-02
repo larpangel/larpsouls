@@ -132,8 +132,8 @@ FQuat SteelLimit(const FQuat& From,const FQuat& To,double Degrees)
 
 // Solve on the authored impact rotations, then blend the local result into
 // the currently playing pose. No changes to hierarchy, lengths or root motion.
-bool SteelArm(FCompactPose& Pose,int32 Side,const FQuat* Reference,
-              const FTransform& Target,double Weight,FTransform& Reached)
+bool SteelArm(FCompactPose& Pose,int32 Side,
+              const FTransform& Target,FTransform& Reached)
 {
     const auto& Bones=Pose.GetBoneContainer();
     auto Index=[&](int32 Offset)
@@ -149,7 +149,7 @@ bool SteelArm(FCompactPose& Pose,int32 Side,const FQuat* Reference,
     FCSPose<FCompactPose> CS;CS.InitPose(Pose);
     const FTransform Shoulder=CS.GetComponentSpaceTransform(Parent);
     FTransform U=Pose[Upper],L=Pose[Lower],H=Pose[Hand];
-    U.SetRotation(Reference[0]);L.SetRotation(Reference[1]);H.SetRotation(Reference[2]);
+    const FQuat LowerReference=L.GetRotation(),HandReference=H.GetRotation();
     const FTransform Start=U*Shoulder,Elbow=L*Start,Wrist=H*Elbow;
     const FVector A=Start.GetLocation(),AB=Elbow.GetLocation()-A,BC=Wrist.GetLocation()-Elbow.GetLocation();
     const double X=AB.Size(),Y=BC.Size();
@@ -180,15 +180,13 @@ bool SteelArm(FCompactPose& Pose,int32 Side,const FQuat* Reference,
     // Change flexion about the elbow hinge only, even if shoulder rotation saturates.
     const FQuat BendDelta=FQuat::FindBetweenVectors(Unclamped.RotateVector(BC),NewBC);
     U.SetRotation((Shoulder.GetRotation().Inverse()*NewUpper).GetNormalized());
-    L.SetRotation(SteelLimit(Reference[1],((Unclamped*Start.GetRotation()).Inverse()*BendDelta*
+    L.SetRotation(SteelLimit(LowerReference,((Unclamped*Start.GetRotation()).Inverse()*BendDelta*
         Unclamped*Elbow.GetRotation()).GetNormalized(),65.));
     const FTransform SolvedLower=L*(U*Shoulder);
-    H.SetRotation(SteelLimit(Reference[2],(SolvedLower.GetRotation().Inverse()*Target.GetRotation()).GetNormalized(),32.));
+    H.SetRotation(SteelLimit(HandReference,(SolvedLower.GetRotation().Inverse()*Target.GetRotation()).GetNormalized(),32.));
     Reached=H*SolvedLower;
     if(Reached.ContainsNaN())return false;
-    Pose[Upper].SetRotation(FQuat::Slerp(Pose[Upper].GetRotation(),U.GetRotation(),Weight));
-    Pose[Lower].SetRotation(FQuat::Slerp(Pose[Lower].GetRotation(),L.GetRotation(),Weight));
-    Pose[Hand].SetRotation(FQuat::Slerp(Pose[Hand].GetRotation(),H.GetRotation(),Weight));
+    Pose[Upper]=U;Pose[Lower]=L;Pose[Hand]=H;
     return true;
 }
 }
@@ -246,7 +244,9 @@ protected:
                 ContactGoal=Goal.GetRelativeTransform(Mesh->GetComponentTransform());
                 TwoHands=A->bSteelTwoHands;
                 ContactGrip=A->SteelGrip;
-                for(int32 J=0;J<(TwoHands?6:3);++J)ContactPose[J]=A->SteelPose[J];
+                ContactPhase=A->SteelPhase;
+                ContactPitch=A->SteelPitch;
+                ContactClip=ContactPhase<0.?GuardClip:A->SteelSource.Get();
             }else A->CancelSteelContact();
         }
     }
@@ -363,13 +363,26 @@ protected:
             if(Authored&&!Moving&&!Falling)Output=Upper;else UpperOverlay(Output,Upper,1.f);
             if(Authored&&Attacking)AimAttack(Output,AimAxis,AimPitch*FMath::Clamp(ActionWeight,0.f,1.f));
         }
-        if(ContactWeight>0.&&ReactionWeight<=KINDA_SMALL_NUMBER)
+        if(ContactWeight>0.&&ContactClip&&ReactionWeight<=KINDA_SMALL_NUMBER)
         {
+            // The outgoing montage fades in 80 ms. Keep the shoulder on the
+            // same authored frame as the wrist until the whole correction fades.
+            FPoseContext Source(Output),Held(Output);
+            const bool Guard=ContactPhase<0.;
+            Extract(ContactClip,Guard?.144:ContactPhase*ContactClip->GetPlayLength(),Source);
+            if(Authored&&!Moving&&!Guard)Held=Source;
+            else {Held=Output;UpperOverlay(Held,Source,1.f);}
+            if(Authored&&!Guard)AimAttack(Held,AimAxis,ContactPitch);
             FTransform Reached;
-            if(SteelArm(Output.Pose,0,ContactPose,ContactGoal,ContactWeight,Reached)&&TwoHands)
+            if(SteelArm(Held.Pose,0,ContactGoal,Reached))
             {
-                FTransform Other;
-                SteelArm(Output.Pose,3,ContactPose+3,ContactGrip*Reached,ContactWeight,Other);
+                if(TwoHands)
+                {
+                    FTransform Other;
+                    SteelArm(Held.Pose,3,ContactGrip*Reached,Other);
+                }
+                FAnimationPoseData Live(Output),Corrected(Held);
+                FAnimationRuntime::BlendTwoPosesTogetherInPlace(Live,Corrected,1.f-float(ContactWeight));
             }
         }
         // Existing full-body reactions retain priority over sword upper-body motion.
@@ -382,7 +395,8 @@ protected:
     }
 private:
     FTransform ContactGoal=FTransform::Identity,ContactGrip=FTransform::Identity;
-    FQuat ContactPose[6]{};
+    UAnimSequence* ContactClip=nullptr;
+    double ContactPhase=-1.,ContactPitch=0.;
     bool TwoHands=false;
     double ContactWeight=0.;
     TArray<UAnimSequence*> Clips,AirClips;
@@ -453,13 +467,28 @@ void ULSSwordAnimInstance::DrawSteelError() const
 #endif
 }
 
-void ULSSwordAnimInstance::BeginSteelContact(const FTransform& HandWorld,const FVector& OutwardWorld,float HoldSeconds,float RetreatCM)
+void ULSSwordAnimInstance::SetSteelSource(UAnimSequence* Clip)
+{
+    CancelSteelContact();
+    SteelSource=Clip;
+}
+
+void ULSSwordAnimInstance::BeginSteelContact(const FTransform& HandWorld,const FVector& OutwardWorld,float HoldSeconds,float RetreatCM,double Phase)
 {
     check(IsInGameThread());
     CancelSteelContact();
     auto* Mesh=GetSkelMeshComponent();
     if(!Mesh||HandWorld.ContainsNaN()||!HandWorld.GetRotation().IsNormalized()||OutwardWorld.ContainsNaN()||
        !FMath::IsFinite(HoldSeconds)||!FMath::IsFinite(RetreatCM))return;
+    if(!FMath::IsFinite(Phase)||Phase>1.||(Phase>=0.&&!SteelSource))return;
+    SteelPhase=Phase;
+    SteelPitch=0.;
+    if(auto* Owner=TryGetPawnOwner())
+    {
+        const auto* S=GetDefault<ULSWeaponVisualSettings>();
+        SteelPitch=FMath::Clamp(Owner->GetControlRotation().GetNormalized().Pitch,
+            -double(S->AttackAimDownDegrees),double(S->AttackAimUpDegrees));
+    }
     const auto Local=Mesh->GetBoneSpaceTransformsView();
     bSteelTwoHands=true;
     for(int32 J=0;J<6;++J)
@@ -471,7 +500,6 @@ void ULSSwordAnimInstance::BeginSteelContact(const FTransform& HandWorld,const F
             bSteelTwoHands=false;
             break;
         }
-        SteelPose[J]=Local[Bone].GetRotation().GetNormalized();
     }
     if(bSteelTwoHands)
     {
