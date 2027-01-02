@@ -17,6 +17,9 @@ public:
     ULSFirstPersonSwordViewModel();
     void InitializePresentation(UStaticMeshComponent* WorldSword,USkeletalMeshComponent* CharacterMesh,UPrimitiveComponent* WorldTrail);
     void SetCombatMotionActive(bool Active){bCombatMotionActive=Active;}
+    // Presentation only. Future inventory/equipment code calls this when a
+    // visible item is equipped in the offhand (not merely in inventory).
+    void SetOffhandEquipped(bool Equipped){bOffhandEquipped=Equipped;}
     void ShutdownPresentation();
     virtual void TickComponent(float DeltaTime,ELevelTick TickType,FActorComponentTickFunction* ThisTickFunction) override;
 protected:
@@ -27,9 +30,10 @@ private:
     void SuppressWorldVisibility();
     bool UpdateNativePoseCopy(UCameraComponent* Camera,UStaticMeshComponent* Source,USkeletalMeshComponent* Mesh);
     void ReleaseNativePoseCopy();
+    void UpdateOffhandVisibility(USkeletalMeshComponent* Copy);
     UPROPERTY(Transient) TObjectPtr<USkeletalMeshComponent> NativePoseMesh;
     TWeakObjectPtr<UCameraComponent> NativeCamera;
-    bool bNativeAttempted=false,bNativeActive=false;
+    bool bNativeAttempted=false,bNativeActive=false,bOffhandEquipped=false;
     float NativeOldScale=.25f,NativeOldFov=90.f;
     TWeakObjectPtr<UStaticMeshComponent> SourceSword;
     TWeakObjectPtr<USkeletalMeshComponent> PoseMesh;

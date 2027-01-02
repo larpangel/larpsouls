@@ -28,6 +28,8 @@ public:
     UPROPERTY(Config,EditAnywhere,Category="FirstPerson",meta=(ClampMin="0.1",ClampMax="2")) float ViewScale=.70f;
     // Optional Epic template pose copy. Local template assets are installed separately.
     UPROPERTY(Config,EditAnywhere,Category="FirstPerson|PoseCopy") bool bUseFirstPersonPoseCopy=true;
+    // Local only: future offhand equipment can explicitly reveal the left arm.
+    UPROPERTY(Config,EditAnywhere,Category="FirstPerson|PoseCopy") bool bHideEmptyFirstPersonOffhand=true;
     UPROPERTY(Config,EditAnywhere,Category="FirstPerson|PoseCopy") TSoftClassPtr<UAnimInstance> FirstPersonPoseCopyClass{FSoftObjectPath(TEXT("/Game/FirstPerson/Anims/ABP_FP_Copy.ABP_FP_Copy_C"))};
     UPROPERTY(Config,EditAnywhere,Category="FirstPerson|PoseCopy",meta=(ClampMin=".4",ClampMax="1.0")) float FirstPersonCopyDepthScale=.60f;
     // Optional whole presentation offset in the source mesh's local coordinates.
@@ -60,7 +62,7 @@ public:
     UPROPERTY(Config,EditAnywhere,Category="Authored Sword") FString AuthoredNormal=TEXT("GS_Attack_A_Fast");
     UPROPERTY(Config,EditAnywhere,Category="Authored Sword") FString AuthoredSkill=TEXT("GS_Attack_A_Med");
     UPROPERTY(Config,EditAnywhere,Category="Authored Sword") FString AuthoredCharge=TEXT("GS_Attack_A_Med");
-    UPROPERTY(Config,EditAnywhere,Category="Authored Sword",meta=(ClampMin="0",ClampMax="2")) float AuthoredChargeHoldSeconds=.16f;
+    UPROPERTY(Config,EditAnywhere,Category="Authored Sword",meta=(ClampMin="0",ClampMax="2")) float AuthoredChargeHoldSeconds=.024f;
     UPROPERTY(Config,EditAnywhere,Category="Authored Sword",meta=(ClampMin="0",ClampMax="1")) float AuthoredNormalOpen=.21f;
     UPROPERTY(Config,EditAnywhere,Category="Authored Sword",meta=(ClampMin="0",ClampMax="1")) float AuthoredNormalClose=.36f;
     UPROPERTY(Config,EditAnywhere,Category="Authored Sword",meta=(ClampMin="0.4",ClampMax="2")) float AuthoredSkillSeconds=.98f;

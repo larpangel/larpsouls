@@ -227,7 +227,7 @@ private:
     double Forward=0.,Right=0.,Phase=0.,IdleTime=0.,Cadence=1.,ChargeTime=0.,ReleaseTime=0.;
     float SprintBlend=0.,ChargeWeight=0.;
     bool Sprint=false,Charging=false,Attacking=false,Moving=false,Grounded=true,WasCharging=false,Authored=false;
-    double ChargeHold=.16;
+    double ChargeHold=.024;
     float ActionWeight=0.f,ActionSource=1.f,ActionTotal=0.f,ReactionWeight=0.f,ReactionSource=1.f,ReactionTotal=0.f;
 };
 bool ULSSwordAnimInstance::Preflight(USkeletalMeshComponent* Mesh)

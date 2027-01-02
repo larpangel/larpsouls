@@ -63,3 +63,14 @@ check grip alignment, body weight transfer, sword orientation, strafe and
 reverse locomotion, sprint, foot sliding, charge release, slash reach and
 actual hit feedback on stationary AND moving targets at 30 and 60 FPS.
 Do not mark final or merge main before Angel accepts it.
+
+## Charge-ready presentation follow-up
+
+Hold the initial ready pose of the same authored GS_Attack_A_Med clip at
+.024 seconds rather than .16s. The measured retargeted sword tip at .024s is
+approximately (-40,35,150) cm in mannequin component coordinates (+Y forward),
+compared with its rearward position later in the windup. Thus the glowing
+blade remains raised in front during charge. On release the accepted montage
+still plays the full authored backswing and forward cut; the skill input,
+stamina, active window and hit geometry are unchanged. Verify FPP framing in
+game, since the official template pose copy also adjusts the arms.

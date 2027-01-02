@@ -89,6 +89,17 @@ void ULSFirstPersonSwordViewModel::ReleaseNativePoseCopy()
     }
     NativePoseMesh=nullptr;
 }
+void ULSFirstPersonSwordViewModel::UpdateOffhandVisibility(USkeletalMeshComponent* Copy)
+{
+    if(!IsValid(Copy)||Copy!=NativePoseMesh.Get())return;
+    const FName OffhandRoot(TEXT("upperarm_l"));
+    if(Copy->GetBoneIndex(OffhandRoot)==INDEX_NONE)return;
+    const bool bHide=GetDefault<ULSWeaponVisualSettings>()->bHideEmptyFirstPersonOffhand&&!bOffhandEquipped;
+    if(bHide==Copy->IsBoneHiddenByName(OffhandRoot))return;
+    if(bHide)Copy->HideBoneByName(OffhandRoot,PBO_None);
+    else Copy->UnHideBoneByName(OffhandRoot);
+    UE_LOG(LogTemp,Log,TEXT("LSArena: FP offhand %s"),bHide?TEXT("hidden (empty)"):TEXT("visible"));
+}
 bool ULSFirstPersonSwordViewModel::UpdateNativePoseCopy(UCameraComponent* Camera,UStaticMeshComponent* Source,USkeletalMeshComponent* Mesh)
 {
     const auto* S=GetDefault<ULSWeaponVisualSettings>();
@@ -138,6 +149,7 @@ bool ULSFirstPersonSwordViewModel::UpdateNativePoseCopy(UCameraComponent* Camera
         Copy->SetComponentTickEnabled(true);
         AddTickPrerequisiteComponent(Copy);
         if(Copy->GetBoneIndex(TEXT("head"))!=INDEX_NONE)Copy->HideBoneByName(TEXT("head"),PBO_None);
+        UpdateOffhandVisibility(Copy);
         // Wait for its first normal animation evaluation before drawing it.
         return false;
     }
@@ -155,6 +167,7 @@ bool ULSFirstPersonSwordViewModel::UpdateNativePoseCopy(UCameraComponent* Camera
     // Same grip, orientation and size as the actual hand-bound weapon. This
     // representation has no input, collision, damage or separate attack clock.
     SetRelativeTransform(Source->GetRelativeTransform());
+    UpdateOffhandVisibility(Copy);
     for(int32 Index=0;Index<Mesh->GetNumMaterials();++Index)
         if(Copy->GetMaterial(Index)!=Mesh->GetMaterial(Index))Copy->SetMaterial(Index,Mesh->GetMaterial(Index));
     const FLSOptions O=ULSOptionsLibrary::LoadOptions();
