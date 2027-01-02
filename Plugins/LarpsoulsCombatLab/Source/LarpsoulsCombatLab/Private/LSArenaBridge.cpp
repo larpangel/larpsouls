@@ -1011,6 +1011,10 @@ bool ULSArenaBridge::StartSlash(bool bSkill,float Fraction)
     UE_LOG(LogTemp,Log,TEXT("LSArena: weighted slash %s %s clip=%s aimPitch=%.1f"),bSkill?TEXT("skill"):TEXT("normal"),bMoving?TEXT("moving"):TEXT("planted"),*Sequence->GetName(),Controller->GetControlRotation().GetNormalized().Pitch);
     return true;
 }
+bool ULSArenaBridge::SlashAlreadyHit(const ACharacter* Player,const AActor* Target,uint64 Swing) const
+{
+    return State&&Pawn.Get()==Player&&State->SlashId==Swing&&Target&&State->HitActors.Contains(TWeakObjectPtr<AActor>(const_cast<AActor*>(Target)));
+}
 uint64 ULSArenaBridge::VisibleSlash(const ACharacter* Player) const
 {
     if(!State||!Player||Pawn.Get()!=Player||!State->AttackMontage.IsValid())return 0;
@@ -1179,7 +1183,7 @@ void ULSArenaBridge::UpdateSlash(float DeltaTime)
     const double Normalized=FMath::Clamp(Position/Montage->GetPlayLength(),0.,1.);
     const auto* PaceGraph=Cast<ULSSwordAnimInstance>(Anim);
     if(PaceGraph&&PaceGraph->IsAuthored()&&!State->bSkillSwing&&State->SwingDuration>0.)
-        Anim->Montage_SetPlayRate(Montage,float(Montage->GetPlayLength()/State->SwingDuration*LSPhaseClock(true,State->ActiveOpen,State->ActiveClose).rate_for_step(Normalized,DeltaTime,State->SwingDuration)));
+        Anim->Montage_SetPlayRate(Montage,float(Montage->GetPlayLength()/State->SwingDuration*LSPhaseClock(true,State->ActiveOpen,State->ActiveClose).rate_for_elapsed(Normalized,GetWorld()->GetTimeSeconds()-State->LastNormalAttackAt,DeltaTime,State->SwingDuration)));
     // Read the evaluated socket directly, not an attached component that may
     // still have last frame's parent transform. Keep actual world movement.
     const FTransform Current=Sword->GetRelativeTransform()*Mesh->GetSocketTransform(S->HandSocket,RTS_World);
@@ -1214,7 +1218,7 @@ void ULSArenaBridge::UpdateSlash(float DeltaTime)
     const bool ValidSteelMotion=blade::continuous(DeltaTime,ActorTravel,Arc.MaxAngle())&&PoseElapsed<=.125;
     if(Armed)Armed->FindSteel(Pawn.Get(),State->SlashId,Arc,
         ValidSteelMotion&&SteelInterval?SteelInterval->begin:0.,ValidSteelMotion&&SteelInterval?SteelInterval->end:0.,Steel,
-        Interval?Interval->begin:0.,Interval?Interval->end:0.,Normalized,State->SwingDuration,State->ActiveOpen,State->ActiveClose);
+        Interval?Interval->begin:0.,Interval?Interval->end:0.,Normalized,State->SwingDuration,State->ActiveOpen,State->ActiveClose,ValidSteelMotion);
     const double GuardAt=Steel.Time;
     const double GuardPosition=GuardAt<=1.?FMath::Lerp(PreviousNormalized,Normalized,GuardAt):2.;
     // A single cosmetic pulse per montage: never multiply shake by samples or targets.

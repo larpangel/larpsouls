@@ -167,5 +167,12 @@ int main(){
         ++temporal;
     }
     std::printf("history timing and soft deflection checks=%d\n",temporal);
+    int gates=0;
+    for(int age=1;age<=200;++age)for(bool current:{false,true})for(bool committed:{false,true})for(bool spent:{false,true}){
+        const bool valid=a::history_sample(age/1000.,200.,.34,.02,.36);
+        assert(valid&&a::history_window(current,committed,spent,200.)==(current&&committed&&!spent));
+        assert(!a::history_window(current,committed,spent,0.));++gates;
+    }
+    std::printf("independent history gate cases=%d\n",gates);
     std::printf("adaptive outcomes=%d selection=%d bounded offsets=%d timing=%d virtual gap checks=%d and 6 fixed state checks\n",outcomes,selection,offsets,timing,geometry);
 }

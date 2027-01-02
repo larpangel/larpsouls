@@ -40,6 +40,7 @@ public:
     float ResolveIncomingSword(AActor* Attacker,AActor* Defender,const FVector& ContactPoint,bool bConfirmedSteel=false,double ContactAt=-1.);
     bool IsAdaptiveGuardActive(const ACharacter* Player) const;
     uint64 VisibleSlash(const ACharacter* Player) const;
+    bool SlashAlreadyHit(const ACharacter* Player,const AActor* Target,uint64 Swing) const;
     void ShowCutFeedback(bool bIncoming,const TCHAR* Grade,float Scale,float Damage,float Coverage);
 private:
     bool Attach(APlayerController* PC,ACharacter* Character);

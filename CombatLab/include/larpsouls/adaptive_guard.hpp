@@ -36,6 +36,10 @@ inline bool history_sample(double age,double limitMS,double phase,double lo,doub
            age>0.&&age<=std::clamp(limitMS,0.,200.)/1000.+1e-9&&phase>=lo&&phase<hi;
 }
 inline double deflect_scale(bool confirmed){return confirmed?.35:1.;}
+// Current side must be in its valid measured interval. Historical side may be in recovery, but still committed and unspent.
+inline bool history_window(bool currentActive,bool otherCommitted,bool otherSpent,double ms){
+    return currentActive&&otherCommitted&&!otherSpent&&std::isfinite(ms)&&ms>0.;
+}
 struct Threat{
     std::uint64_t id=0;
     double distance2=0.;

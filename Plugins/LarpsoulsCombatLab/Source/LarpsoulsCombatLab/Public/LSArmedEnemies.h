@@ -35,7 +35,7 @@ public:
     void FindSteel(class ACharacter* Player,uint64 Swing,const struct FLSBladeArc& Arc,
                    double From,double To,struct FLSSteelImpact& Out,
                    double GuardFrom=0.,double GuardTo=0.,double PlayerPhase=0.,double PlayerDuration=0.,
-                   double PlayerOpen=0.,double PlayerClose=0.);
+                   double PlayerOpen=0.,double PlayerClose=0.,bool PlayerMotionValid=false);
     bool CommitSteel(class ACharacter* Player,const struct FLSSteelImpact& Hit,double PlayerPhase,bool bAllowBind=true);
     bool SoftSteelDeflection() const;
     float OutgoingDeflectionScale(const ACharacter* Player,const AActor* Target,uint64 Swing) const;
@@ -47,7 +47,7 @@ public:
 private:
     void AfterActors(UWorld* World,ELevelTick TickType,float DeltaSeconds);
     TArray<TSharedPtr<FLSArmedBot>> Bots;
-    TArray<FLSBladeHistorySample> PlayerGripHistory;
+    TArray<FLSBladeHistorySample> PlayerGripHistory,GuardGripHistory;
     TWeakObjectPtr<ACharacter> PlayerHistoryOwner;
     uint64 PlayerHistorySwing=0;
     TSharedPtr<FLSBladeBindState> BladeBind;

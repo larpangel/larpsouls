@@ -38,6 +38,15 @@ struct PhaseClock {
         if(time(p)+dt/duration>=1.)return rate(p); // let montage finish normally
         return (advance(p,dt,duration)-p)*duration/dt;
     }
+    // Small bounded catch-up toward the action's elapsed game clock, without
+    // teleporting montage position or increasing the native collision tolerance.
+    double rate_for_elapsed(double p,double elapsed,double dt,double duration)const{
+        const double base=rate_for_step(p,dt,duration);
+        if(!valid()||!std::isfinite(elapsed)||!std::isfinite(dt)||dt<=0.||duration<=0.||elapsed<0.)return base;
+        if(elapsed+dt>=duration)return base;
+        const double wanted=(phase((elapsed+dt)/duration)-p)*duration/dt;
+        return std::clamp(wanted,base*.70,base*1.30);
+    }
     double horizon(double p,double duration,double endPhase,double maxSeconds)const{
         return std::max(0.,std::min(maxSeconds,(time(std::min(endPhase,p+.249))-time(p))*duration));
     }
