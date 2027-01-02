@@ -4,6 +4,7 @@
 #include "Subsystems/WorldSubsystem.h"
 #include "LSArmedEnemies.generated.h"
 
+class ACharacter;
 struct FLSArmedBot;
 struct FLSBladeBindState;
 class FLSHitReactionTracker;
@@ -33,7 +34,7 @@ public:
                    double From,double To,struct FLSSteelImpact& Out,
                    double GuardFrom=0.,double GuardTo=0.,double PlayerPhase=0.,double PlayerDuration=0.,
                    double PlayerOpen=0.,double PlayerClose=0.);
-    bool CommitSteel(class ACharacter* Player,const struct FLSSteelImpact& Hit,double PlayerPhase);
+    bool CommitSteel(class ACharacter* Player,const struct FLSSteelImpact& Hit,double PlayerPhase,bool bAllowBind=true);
     bool IsBladeBindActive(const ACharacter* Player) const;
     bool ConsumeBladeBindEdge(ACharacter* Player,bool bDown);
     bool PollBladeBindEscape(ACharacter* Player);
@@ -45,6 +46,11 @@ private:
     TSharedPtr<FLSBladeBindState> BladeBind;
     void AdvanceBladeBind(ACharacter* Player,double Now);
     void FinishBladeBind(bool bCancelled,bool bEscaped=false);
+    void PreparePlayerGuard(ACharacter* Player,float DeltaSeconds);
+    void ClearPlayerGuard();
+    TWeakObjectPtr<ACharacter> GuardTrackPlayer;
+    FTransform PreviousPlayerGuardGrip=FTransform::Identity;
+    double PreviousGuardAt=-1.;
     TSharedPtr<FLSHitReactionTracker> HitReactions;
     FDelegateHandle TickHandle;
     double NextScan = 0;

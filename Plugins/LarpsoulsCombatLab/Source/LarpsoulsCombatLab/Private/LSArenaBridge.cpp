@@ -3,6 +3,7 @@
 #include "LSArmedEnemies.h"
 #include "LSBladeArc.h"
 #include "LSGameplayCut.h"
+#include "LSAdaptiveGuard.h"
 #include "LSNormalSlashSpeed.h"
 #include "LSSwordAnimInstance.h"
 #include "LSWeaponVisualSettings.h"
@@ -475,7 +476,12 @@ void ULSArenaBridge::EndDefense(bool bReportWhiff)
     if(Pawn.IsValid()&&Pawn->GetMesh())
         if(auto* Anim=Cast<ULSSwordAnimInstance>(Pawn->GetMesh()->GetAnimInstance()))Anim->SetDefenseVisualState(false,100.f);
 }
-float ULSArenaBridge::ResolveIncomingSword(AActor* Attacker,AActor* Defender,const FVector& ContactPoint)
+bool ULSArenaBridge::IsAdaptiveGuardActive(const ACharacter* Player) const
+{
+    return GLSAdaptiveGuard.GetValueOnGameThread()!=0&&State&&Player&&Pawn.Get()==Player&&
+        AliveAndControlled()&&State->Defense.held()&&!State->AttackMontage.IsValid()&&!State->bCharging;
+}
+float ULSArenaBridge::ResolveIncomingSword(AActor* Attacker,AActor* Defender,const FVector& ContactPoint,bool bConfirmedSteel,double ContactAt)
 {
     if(!State||!Technique||Defender!=Pawn.Get()||!Living(Attacker)||Attacker==Defender||
         Attacker->GetWorld()!=GetWorld()||ContactPoint.ContainsNaN())return 1.f;
@@ -491,9 +497,11 @@ float ULSArenaBridge::ResolveIncomingSword(AActor* Attacker,AActor* Defender,con
     const FVector Dir=(Attacker->GetActorLocation()-Defender->GetActorLocation()).GetSafeNormal2D();
     const FVector Forward=FRotator(0,Controller->GetControlRotation().Yaw,0).Vector();
     const double Now=GetWorld()->GetTimeSeconds();
+    const double SampleAt=FMath::IsFinite(ContactAt)&&ContactAt>=Now-.125&&ContactAt<=Now?ContactAt:Now;
     const SwordDefenseRules& Rules=State->DefenseRules;
-    const double Elapsed=State->Defense.elapsed(Now)*1000.;
-    const auto Outcome=State->Defense.classify(Now,FVector::DotProduct(Forward,Dir),Rules);
+    const double Elapsed=State->Defense.elapsed(SampleAt)*1000.;
+    const auto Outcome=larpsouls::combat::adaptive_guard::authorize(
+        State->Defense.classify(SampleAt,FVector::DotProduct(Forward,Dir),Rules),bConfirmedSteel,GLSAdaptiveGuard.GetValueOnGameThread()!=0);
     State->bDefenseContact=true;
     const auto Options=ULSOptionsLibrary::LoadOptions();
     if(Outcome==SwordDefenseResult::Perfect)
@@ -515,7 +523,7 @@ float ULSArenaBridge::ResolveIncomingSword(AActor* Attacker,AActor* Defender,con
     {
         if(!Technique->TrySpendMobilityStamina(Rules.block_cost)){EndDefense();DefenseHint(TEXT("Guard broken: low stamina"),FColor::Orange);return 1.f;}
         PlayCombatSFX(3,3,Options.SwordImpactVolume*.65f,&ContactPoint);
-        DefenseHint(FString::Printf(TEXT("BLOCK | %.0f ms | 35%% damage"),Elapsed),FColor::Yellow);
+        DefenseHint(FString::Printf(TEXT("%s | %.0f ms"),bConfirmedSteel?TEXT("STEEL BLOCK"):TEXT("BODY BLOCK | 35% damage"),Elapsed),FColor::Yellow);
         UE_LOG(LogTemp,Log,TEXT("LSDefense: BLOCK attacker=%s multiplier=%.2f"),*Attacker->GetName(),Rules.block_multiplier);
         return Rules.block_multiplier;
     }
@@ -606,7 +614,7 @@ void ULSArenaBridge::OnBladeBindStarted()
 {
     if(!State)return;
     State->Mouse.Reset();State->bChargeRearm=true;State->bChargeCancelPending=false;
-    State->bCharging=false;State->Sprint.reset_after_input_flush();StopChargeSFX();
+    EndDefense();State->bCharging=false;State->Sprint.reset_after_input_flush();StopChargeSFX();
     if(Technique)Technique->ResetChargeInputAfterFlush();
     Hint(TEXT("BLADE BIND | Mash left click"),FColor::Yellow);
 }
@@ -754,7 +762,7 @@ void ULSArenaBridge::Tick(float DeltaTime)
     if(State->bSwordV5)
         if(auto* A=Cast<ULSSwordAnimInstance>(C->GetMesh()->GetAnimInstance()))
         {
-            if(Technique->IsEvadeBusy()||State->bCharging||State->Defense.held())
+            if(Technique->IsEvadeBusy()||State->bCharging||(State->Defense.held()&&!A->HoldsGuardContactPose()))
             {
                 A->CancelSteelContact();State->SteelUntil=0.;
             }

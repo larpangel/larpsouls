@@ -27,7 +27,10 @@ public:
     // HandWorld is the right hand bone at the instant of steel contact.
     void BeginSteelContact(const FTransform& HandWorld,const FVector& OutwardWorld,float HoldSeconds,float RetreatCM,double Phase,bool bBind=false);
     bool IsSteelBindPoseActive() const { return bSteelBind&&SteelAge<SteelHold; }
+    bool HoldsGuardContactPose() const { return SteelPhase<0.&&SteelAge<SteelHold+.16f; }
     void SetSteelBindOffset(const FVector& Offset);
+    void SetAdaptiveGuardTarget(const FTransform& HandWorld,float Dt);
+    void ClearAdaptiveGuardTarget(){bAdaptiveGuard=false;}
     void EndSteelBind(const FVector& OutwardWorld,float RetreatCM);
     void DrawSteelError() const;
     FVector SteelTarget() const;
@@ -47,7 +50,8 @@ private:
     bool bSprintVisual=false,bChargeVisual=false,bAttackVisual=false;
     FTransform SteelWorld=FTransform::Identity,SteelGrip=FTransform::Identity;
     FVector SteelOut=FVector::ZeroVector,SteelBindOffset=FVector::ZeroVector;
-    bool bSteelBind=false;
+    bool bSteelBind=false,bAdaptiveGuard=false;
+    FTransform AdaptiveGuardWorld=FTransform::Identity;
     UPROPERTY(Transient) TObjectPtr<UAnimSequence> SteelSource;
     double SteelPhase=-1.,SteelPitch=0.;
     float SteelAge=1.f,SteelHold=0.f,SteelTravel=0.f;

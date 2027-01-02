@@ -11,6 +11,7 @@
 #include "larpsouls/tapered_steel.hpp"
 #include "larpsouls/blade_bind.hpp"
 #include "LSGameplayCut.h"
+#include "LSAdaptiveGuard.h"
 #include "HAL/IConsoleManager.h"
 #include "larpsouls/arena_boss.hpp"
 #include "LarpsoulsOptions.h"
@@ -55,6 +56,8 @@ struct FLSArmedBot
     double SteelStop=2.; // normalized cutoff for the current post-actor sample only
     double SteelUntil=0.;
     double NextForecastAt=0.;
+    FLSSteelImpact PlayerGuardHit;
+    double PlayerGuardAt=-1.;
     double GuardSampleTime=-1.;
     FTransform GuardGrip=FTransform::Identity;
     TWeakObjectPtr<ACharacter> GuardTarget;
@@ -396,15 +399,42 @@ void Sample(FLSArmedBot& B,ACharacter* Player,const FDamageCall& Call,const larp
     FLSBladeArc Arc(A,Z);
     if(Span&&S->HandSocket==TEXT("hand_r"))
         Arc.Refine(Graph->SteelClip(),B.Sword->GetRelativeTransform(),Prev,T);
-    if (!Span || B.Duel.spent || A.ContainsNaN() || Z.ContainsNaN() ||
+    if (B.Duel.spent || A.ContainsNaN() || Z.ContainsNaN() ||
         !blade::continuous(Elapsed,FVector::Dist(Start,End),Arc.MaxAngle()) ||
         (T-Prev)*B.ActiveDuration>.125) return;
+    auto* Bridge=W->GetSubsystem<ULSArenaBridge>();
+    auto* Armed=W->GetSubsystem<ULSArmedEnemies>();
+    auto TryGuardContact=[&]()
+    {
+        const auto Hit=B.PlayerGuardHit;B.PlayerGuardHit=FLSSteelImpact{};
+        if(Hit.Time>1.||Hit.Time>=B.SteelStop||!Bridge||!Armed||
+            !Bridge->IsAdaptiveGuardActive(Player))return false;
+        const float Factor=Bridge->ResolveIncomingSword(Enemy,Player,Hit.Point,true,B.PlayerGuardAt);
+        if(Factor==0.f)
+        {
+            Armed->CommitSteel(Player,Hit,-1.,false);
+            Finish(B,R,Now,true);
+            if(Reactions)Reactions->BeginParry(Enemy,Now,FMath::Clamp(ULSOptionsLibrary::LoadOptions().ParryStunMS,200,2000));
+            UE_LOG(LogLSArmed,Log,TEXT("adaptive guard: confirmed steel perfect parry"));
+            return true;
+        }
+        if(Factor>0.f&&Factor<1.f)
+        {
+            Armed->CommitSteel(Player,Hit,-1.,true);
+            Finish(B,R,Now,false);
+            UE_LOG(LogLSArmed,Log,TEXT("adaptive guard: confirmed late steel intercept"));
+            return true;
+        }
+        // Not facing / insufficient stamina: there is no defensive steel outcome.
+        return false;
+    };
+    if(!Span){TryGuardContact();return;}
+    if(larpsouls::combat::adaptive_guard::contact_before_sample(B.PlayerGuardHit.Time,Span->begin)&&TryGuardContact())return;
 
     const double Extent=FMath::Max(B.ActiveBladeBase.Size(),B.ActiveBladeTip.Size());
     double Travel=0.;
     const int Steps=Arc.Steps(Span->begin,Span->end,Extent,B.ActiveSweepRadius,Travel);
     if (!Steps) return;
-    auto* Bridge=W->GetSubsystem<ULSArenaBridge>();
     if (!Bridge || !Enemy->IsA(Call.Source->PropertyClass)) return;
     FCollisionObjectQueryParams Objects;
     Objects.AddObjectTypesToQuery(ECC_Pawn);
@@ -417,6 +447,7 @@ void Sample(FLSArmedBot& B,ACharacter* Player,const FDamageCall& Call,const larp
     {
         const double U=FMath::Lerp(Span->begin,Span->end,double(I)/Steps);
         if(U>=B.SteelStop)return;
+        if(larpsouls::combat::adaptive_guard::contact_before_sample(B.PlayerGuardHit.Time,U)&&TryGuardContact())return;
         const double SampleTime=FMath::Lerp(Prev,T,U);
         const FVector Body=FMath::Lerp(Start,End,U);
         const FTransform Pose=Arc.At(U);
@@ -439,7 +470,7 @@ void Sample(FLSArmedBot& B,ACharacter* Player,const FDamageCall& Call,const larp
             *Call.Location->ContainerPtrToValuePtr<FVector>(Addr)=Point;
             *Call.Impulse->ContainerPtrToValuePtr<FVector>(Addr)=FVector::ZeroVector;
             if (!B.Duel.accept(Serial,SampleTime,Distance,B.ActiveContactLimit,true,true)) continue;
-            const float Factor=Bridge->ResolveIncomingSword(Enemy,Player,Point);
+            const float Factor=Bridge->ResolveIncomingSword(Enemy,Player,Point,false,Now-Elapsed*(1.-U));
             UE_LOG(LogLSArmed,Log,TEXT("%s strike %llu contact t=%.3f factor=%.2f"),
                 *Enemy->GetName(),static_cast<unsigned long long>(Serial),SampleTime,Factor);
             if (Factor==0.f)
@@ -638,7 +669,7 @@ void ULSArmedEnemies::Initialize(FSubsystemCollectionBase& Collection)
 void ULSArmedEnemies::Deinitialize()
 {
     if (TickHandle.IsValid()) FWorldDelegates::OnWorldPostActorTick.Remove(TickHandle);
-    FinishBladeBind(true);
+    FinishBladeBind(true);ClearPlayerGuard();
     for (const auto& B:Bots)
         LSArmed::Release(*B,LSArmed::Alive(B->Pawn.Get(),TEXT("BP_CombatEnemy_C")));
     Bots.Reset();HitReactions.Reset();
@@ -664,7 +695,7 @@ void ULSArmedEnemies::AfterActors(UWorld* World,ELevelTick TickType,float DeltaS
         Bridge->SampleSlashAfterActors(World,TickType,DeltaSeconds);
     const auto Saved=ULSOptionsLibrary::LoadOptions();
     if(HitReactions)HitReactions->Update(World,World->GetTimeSeconds(),Saved.HitReactionMS);
-    if(!bEnabled){FinishBladeBind(true);return;}
+    if(!bEnabled){FinishBladeBind(true);ClearPlayerGuard();return;}
     const auto* S=GetDefault<ULSWeaponVisualSettings>();
     const double Extra=larpsouls::combat::blade::reach_extension((S->BladeTipLocal-S->BladeBaseLocal).Size(),
         S->HandScale,Saved.SwordReachMultiplier,Saved.SwordHitboxRadiusCM,S->BladeSweepRadius);
@@ -701,6 +732,7 @@ void ULSArmedEnemies::AfterActors(UWorld* World,ELevelTick TickType,float DeltaS
             }
         }
     }
+    PreparePlayerGuard(Eligible?Player:nullptr,DeltaSeconds);
     for (int32 I=Bots.Num()-1;I>=0;--I)
     {
         auto& B=*Bots[I];
@@ -925,7 +957,7 @@ void ULSArmedEnemies::FindSteel(ACharacter* Player,uint64 Swing,const FLSBladeAr
     }
 }
 
-bool ULSArmedEnemies::CommitSteel(ACharacter* Player,const FLSSteelImpact& Hit,double PlayerPhase)
+bool ULSArmedEnemies::CommitSteel(ACharacter* Player,const FLSSteelImpact& Hit,double PlayerPhase,bool bAllowBind)
 {
     const auto Bot=Hit.Bot.Pin();
     if(!Bot||!IsValid(Player)||!Player->GetMesh())return false;
@@ -948,7 +980,7 @@ bool ULSArmedEnemies::CommitSteel(ACharacter* Player,const FLSSteelImpact& Hit,d
     auto* EG=B.Graph.Get();
     auto* Move=Player->GetCharacterMovement();
     const auto* Settings=GetDefault<ULSWeaponVisualSettings>();
-    if(Hit.Attacking&&LSArmed::BindEnabled.GetValueOnGameThread()!=0&&!BladeBind&&Bridge&&PG&&EG&&Move&&
+    if(bAllowBind&&Hit.Attacking&&LSArmed::BindEnabled.GetValueOnGameThread()!=0&&!BladeBind&&Bridge&&PG&&EG&&Move&&
         Bridge->Sword&&Move->IsMovingOnGround()&&P->GetCharacterMovement()&&P->GetCharacterMovement()->IsMovingOnGround())
     {
         const float Seconds=FMath::Clamp(LSArmed::BindSeconds.GetValueOnGameThread(),.6f,2.f);
@@ -1112,4 +1144,159 @@ void ULSArmedEnemies::FinishBladeBind(bool bCancelled,bool bEscaped)
     UE_LOG(LogLSArmed,Log,TEXT("BladeBind end result=%s player=%d enemy=%d"),
         bEscaped?TEXT("disengaged"):bCancelled?TEXT("cancelled"):PlayerWon?TEXT("player"):PlayerLost?TEXT("enemy"):TEXT("draw"),
         Match->Contest.player,Match->Contest.enemy);
+}
+
+
+void ULSArmedEnemies::ClearPlayerGuard()
+{
+    if(auto* P=GuardTrackPlayer.Get())if(auto* Mesh=P->GetMesh())
+        if(auto* G=Cast<ULSSwordAnimInstance>(Mesh->GetAnimInstance()))G->ClearAdaptiveGuardTarget();
+    GuardTrackPlayer.Reset();PreviousGuardAt=-1.;
+}
+
+void ULSArmedEnemies::PreparePlayerGuard(ACharacter* Player,float DeltaSeconds)
+{
+    namespace ag=larpsouls::combat::adaptive_guard;
+    namespace c=larpsouls::contact;
+    for(const auto& Bot:Bots){Bot->PlayerGuardHit=FLSSteelImpact{};Bot->PlayerGuardAt=-1.;}
+    auto* World=GetWorld();
+    auto* Bridge=World?World->GetSubsystem<ULSArenaBridge>():nullptr;
+    auto* Mesh=Player?Player->GetMesh():nullptr;
+    auto* Graph=Mesh?Cast<ULSSwordAnimInstance>(Mesh->GetAnimInstance()):nullptr;
+    if(!World||!Player||!Bridge||!Bridge->Sword||!Graph||!Bridge->IsAdaptiveGuardActive(Player)||
+       !Player->GetCharacterMovement()||!Player->GetCharacterMovement()->IsMovingOnGround())
+    {ClearPlayerGuard();return;}
+    const auto* S=GetDefault<ULSWeaponVisualSettings>();
+    if(S->HandSocket!=TEXT("hand_r")){ClearPlayerGuard();return;}
+    const double Now=World->GetTimeSeconds();
+    const FTransform Hand=Mesh->GetSocketTransform(S->HandSocket,RTS_World);
+    const FTransform Current=Bridge->Sword->GetRelativeTransform()*Hand;
+    if(Current.ContainsNaN()||Hand.ContainsNaN()){ClearPlayerGuard();return;}
+    const bool Same=GuardTrackPlayer.Get()==Player&&PreviousGuardAt>=0.;
+    const FTransform Last=PreviousPlayerGuardGrip;
+    const double Dt=Now-PreviousGuardAt;
+    if(GuardTrackPlayer.Get()!=Player)ClearPlayerGuard();
+    GuardTrackPlayer=Player;PreviousPlayerGuardGrip=Current;PreviousGuardAt=Now;
+
+    // Nearest living, visible, committed attacker in the existing front cone.
+    const FVector Forward=FRotator(0,Player->GetControlRotation().Yaw,0).Vector();
+    ag::Threat Best{};TSharedPtr<FLSArmedBot> Selected;
+    for(const auto& Bot:Bots)
+    {
+        auto& B=*Bot;auto* Enemy=B.Pawn.Get();auto* M=B.Swing.Get();
+        if(!LSArmed::Alive(Enemy,TEXT("BP_CombatEnemy_C"))||!Enemy->GetMesh()||!B.Graph.IsValid()||
+           !B.Sword.IsValid()||!M||M->GetPlayLength()<=0.||!B.Duel.running||B.Duel.spent||
+           B.Victim.Get()!=Player||!B.Graph->Montage_IsPlaying(M)||!Enemy->GetCharacterMovement()||
+           !Enemy->GetCharacterMovement()->IsMovingOnGround()||Enemy->GetMesh()->IsAnySimulatingPhysics())continue;
+        const FVector Dir=Enemy->GetActorLocation()-Player->GetActorLocation();
+        const double D2=Dir.SizeSquared();
+        const bool Facing=FVector::DotProduct(Forward,Dir.GetSafeNormal2D())>=.3420201433;
+        if(D2>240.*240.||!Facing)continue;
+        const ag::Threat Candidate{std::uint64_t(Enemy->GetUniqueID()),D2,true,
+            LSArmed::Clear(World,Enemy,Player,Player->GetActorLocation(),Enemy->GetActorLocation()),Facing};
+        if(ag::better(Candidate,Best,240.*240.)){Best=Candidate;Selected=Bot;}
+    }
+    if(!Selected){Graph->ClearAdaptiveGuardTarget();return;}
+    auto& B=*Selected;auto* Enemy=B.Pawn.Get();auto* M=B.Swing.Get();
+    const double Phase=B.Graph->Montage_GetPosition(M)/M->GetPlayLength();
+    const FTransform EnemyCurrent=LSArmed::Grip(B,S);
+    if(!FMath::IsFinite(Phase)||Phase<0.||Phase>1.||EnemyCurrent.ContainsNaN())
+    {Graph->ClearAdaptiveGuardTarget();return;}
+    const auto V=[](const FVector& P){return c::V{P.X,P.Y,P.Z};};
+    const auto UE=[](c::V P){return FVector(P.x,P.y,P.z);};
+    const FVector Base=Current.TransformPosition(S->BladeBaseLocal),Tip=Current.TransformPosition(S->BladeTipLocal);
+
+    // Non-authoritative animation forecast from the current authored grip.
+    // Choose a reachable future contact station, then guide the existing arm IK.
+    FLSBladeArc Future(EnemyCurrent,EnemyCurrent);
+    const double Horizon=FMath::Min3(.14,.20*B.ActiveDuration,(B.Duel.close-Phase)*B.ActiveDuration);
+    const bool Forecast=Horizon>.01&&Future.Forecast(B.Graph->SteelClip(),B.Sword->GetRelativeTransform(),
+        Phase,Phase+Horizon/B.ActiveDuration,Enemy->GetVelocity()*Horizon);
+    double BestGap=1.e20;c::Pair Pair;FVector EnemyAxis=FVector::ZeroVector;
+    const int32 Count=Forecast?8:1;
+    for(int32 I=0;I<=Count;++I)
+    {
+        const auto Pose=Forecast?Future.At(double(I)/Count):EnemyCurrent;
+        const FVector A=Pose.TransformPosition(S->BladeBaseLocal),Z=Pose.TransformPosition(S->BladeTipLocal);
+        const auto P=c::segments(V(Base),V(Tip),V(A),V(Z));
+        const double D=(P.a-P.b).length();
+        if(D<BestGap){BestGap=D;Pair=P;EnemyAxis=(Z-A).GetSafeNormal();}
+    }
+    if(BestGap<=65.&&!EnemyAxis.IsNearlyZero())
+    {
+        const FVector CurrentDir=(Tip-Base).GetSafeNormal();
+        const FVector Desired=(CurrentDir-EnemyAxis*FVector::DotProduct(CurrentDir,EnemyAxis)).GetSafeNormal();
+        FQuat Turn=Desired.IsNearlyZero()?FQuat::Identity:FQuat::FindBetweenNormals(CurrentDir,Desired).GetNormalized();
+        const double Angle=Turn.AngularDistance(FQuat::Identity);
+        if(Angle>FMath::DegreesToRadians(20.))
+            Turn=FQuat::Slerp(FQuat::Identity,Turn,FMath::DegreesToRadians(20.)/Angle).GetNormalized();
+        const FVector AdjustedStation=Hand.GetLocation()+Turn.RotateVector(UE(Pair.a)-Hand.GetLocation());
+        const FVector Shift=UE(ag::limited_offset(V(UE(Pair.b)-AdjustedStation),22.));
+        FTransform Target((Turn*Hand.GetRotation()).GetNormalized(),Hand.GetLocation()+Shift,Hand.GetScale3D());
+        if(LSArmed::Clear(World,Enemy,Player,Player->GetActorLocation(),Target.GetLocation()))
+        {
+            Graph->SetAdaptiveGuardTarget(Target,DeltaSeconds);
+#if ENABLE_DRAW_DEBUG
+            if(LSArmed::Clashes.GetValueOnGameThread()>=3)
+                DrawDebugSphere(World,UE(Pair.b),2.3f,8,FColor::Blue,false,0.f);
+#endif
+        }
+        else Graph->ClearAdaptiveGuardTarget();
+    }
+    else Graph->ClearAdaptiveGuardTarget();
+
+    // Confirmation uses two measured world blade trajectories only. A forecast
+    // never awards parry, damage reduction, bind, or hit suppression.
+    if(!Same||!(Dt>0.&&Dt<=.125)||FMath::Abs((Now-B.SampleTime)-Dt)>.0001||Phase<=B.Duel.previous)return;
+    const auto Span=LSArmed::blade::clip(B.Duel.previous,Phase,LSClashOpen(B.Duel.open,B.ActiveDuration),B.Duel.close);
+    if(!Span)return;
+    FLSBladeArc PlayerArc(Last,Current),EnemyArc(B.LastGrip,EnemyCurrent);
+    if(S->HandSocket==TEXT("hand_r"))EnemyArc.Refine(B.Graph->SteelClip(),B.Sword->GetRelativeTransform(),B.Duel.previous,Phase);
+    if(!LSArmed::blade::continuous(Dt,FVector::Dist(B.LastBody,Enemy->GetActorLocation()),EnemyArc.MaxAngle())||
+       PlayerArc.MaxAngle()>2.094396||FVector::Dist(Last.GetLocation(),Current.GetLocation())>200.)return;
+    auto Rod=[&](const FTransform& A,const FTransform& Z,c::Rod& Out)
+    {
+        if(A.ContainsNaN()||Z.ContainsNaN()||!A.GetScale3D().Equals(Z.GetScale3D()))return false;
+        FQuat Q=(Z.GetRotation()*A.GetRotation().Inverse()).GetNormalized();
+        if(Q.W<0.)Q=Q*(-1.);
+        FVector Axis;double Angle;Q.ToAxisAndAngle(Axis,Angle);
+        if(Angle>2.094396)return false;
+        if(Angle<1.e-7){Axis=FVector::UpVector;Angle=0.;}
+        Out={{V(A.GetLocation()),V(Z.GetLocation()-A.GetLocation()),V(Axis.GetSafeNormal()),Angle},
+             V(A.TransformPosition(S->BladeBaseLocal)),V(A.TransformPosition(S->BladeTipLocal)),1.15};
+        return true;
+    };
+    const bool Taper=LSArmed::Taper.GetValueOnGameThread()!=0&&
+        S->SwordMesh.ToSoftObjectPath().GetAssetName()==TEXT("LS_TestSword")&&
+        S->BladeBaseLocal.Equals(FVector(0,0,13))&&S->BladeTipLocal.Equals(FVector(0,0,90));
+    const int32 N=FMath::Max(PlayerArc.N,EnemyArc.N);
+    for(int32 I=0;I<N;++I)
+    {
+        const double Lo=FMath::Max(0.,Span->begin*N-I),Hi=FMath::Min(1.,Span->end*N-I);
+        if(Lo>=Hi)continue;
+        const FTransform A=PlayerArc.At(double(I)/N),Z=PlayerArc.At(double(I+1)/N);
+        const FTransform X=EnemyArc.At(double(I)/N),Y=EnemyArc.At(double(I+1)/N);
+        c::Rod RA,RB;if(!Rod(A,Z,RA)||!Rod(X,Y,RB))continue;
+        const c::EdgeBlade EA{RA,V(A.GetRotation().GetAxisX()),A.GetScale3D().X},EB{RB,V(X.GetRotation().GetAxisX()),X.GetScale3D().X};
+        const bool Profile=Taper&&EA.valid()&&EB.valid()&&A.GetScale3D().X>0.&&X.GetScale3D().X>0.&&
+            A.GetScale3D().Equals(FVector(A.GetScale3D().X),.0001)&&X.GetScale3D().Equals(FVector(X.GetScale3D().X),.0001);
+        const c::Query Q{Dt/N,Lo,Hi};
+        const auto H=Profile?c::edgeSweep(EA,EB,Q):c::sweep(RA,RB,Q);
+        if(H.status!=c::Status::Impact||H.closing<=0.)continue;
+        const double At=(I+H.time)/N;const FVector Contact=UE(H.point);
+        const auto GA=PlayerArc.At(At),GB=EnemyArc.At(At);
+        if(!LSArmed::Clear(World,Enemy,Player,Player->GetActorLocation(),GA.GetLocation())||
+           !LSArmed::Clear(World,Enemy,Player,GA.GetLocation(),Contact)||
+           !LSArmed::Clear(World,Enemy,Player,Enemy->GetActorLocation(),GB.GetLocation())||
+           !LSArmed::Clear(World,Enemy,Player,GB.GetLocation(),Contact))continue;
+        auto& Hit=B.PlayerGuardHit;
+        Hit.Bot=Selected;Hit.Serial=B.Duel.serial;Hit.Attacking=true;Hit.Time=At;Hit.EnemyPhase=FMath::Lerp(B.Duel.previous,Phase,At);
+        Hit.HandA=Hand.GetRelativeTransform(Current)*GA;
+        Hit.HandB=Enemy->GetMesh()->GetSocketTransform(S->HandSocket,RTS_World).GetRelativeTransform(EnemyCurrent)*GB;
+        Hit.Point=Contact;Hit.Normal=UE(H.normal);Hit.ShiftA=Hit.Normal*3.;Hit.ShiftB=-Hit.Normal*6.;Hit.Hold=.06f;
+        Hit.AlongA=H.alongA;Hit.AlongB=H.alongB;Hit.Tapered=Profile;Hit.Label=TEXT("player_guard");
+        B.PlayerGuardAt=Now-Dt*(1.-At);
+        UE_LOG(LogLSArmed,Log,TEXT("adaptive guard measured steel %s t=%.3f phase=%.3f tapered=%d"),*Enemy->GetName(),At,Hit.EnemyPhase,int32(Profile));
+        break;
+    }
 }

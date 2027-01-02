@@ -243,6 +243,9 @@ protected:
         Sprint=A->bSprintVisual;Charging=A->bChargeVisual;Attacking=A->bAttackVisual;
         // Copy only POD pose inputs on the game thread. Evaluation can run on workers.
         ContactWeight=0.;
+        const bool Assist=A->bAdaptiveGuard&&A->bDefenseVisual&&Grounded&&Dt<=.125f;
+        GuardAssistWeight=FMath::FInterpTo(GuardAssistWeight,Assist?1.f:0.f,FMath::Clamp(Dt,0.f,.1f),14.f);
+        if(auto* Mesh=A->GetSkelMeshComponent())GuardAssistGoal=A->AdaptiveGuardWorld.GetRelativeTransform(Mesh->GetComponentTransform());
         if(A->SteelAge<A->SteelHold+SteelRelease)
         {
             A->SteelAge+=FMath::Max(0.f,Dt);
@@ -390,6 +393,19 @@ protected:
                 }
             }
         }
+        // The ordinary authored guard remains the base pose. Predictive adjustment
+        // is a bounded arm IK overlay only; competing steel/reaction poses win.
+        if(GuardWeight>KINDA_SMALL_NUMBER&&GuardAssistWeight>KINDA_SMALL_NUMBER&&
+            ContactWeight<=KINDA_SMALL_NUMBER&&ReactionWeight<=KINDA_SMALL_NUMBER)
+        {
+            FPoseContext Corrected(Output);Corrected=Output;
+            FTransform Reached;
+            if(SteelArm(Corrected.Pose,0,GuardAssistGoal,Reached))
+            {
+                FAnimationPoseData Live(Output),Goal(Corrected);
+                FAnimationRuntime::BlendTwoPosesTogetherInPlace(Live,Goal,1.f-FMath::Clamp(GuardAssistWeight*GuardWeight,0.f,1.f));
+            }
+        }
         if(ContactWeight>0.&&ContactClip&&ReactionWeight<=KINDA_SMALL_NUMBER)
         {
             // The outgoing montage fades in 80 ms. Keep the shoulder on the
@@ -421,7 +437,8 @@ protected:
         Output.Pose.NormalizeRotations();return true;
     }
 private:
-    FTransform ContactGoal=FTransform::Identity,ContactGrip=FTransform::Identity;
+    FTransform ContactGoal=FTransform::Identity,ContactGrip=FTransform::Identity,GuardAssistGoal=FTransform::Identity;
+    float GuardAssistWeight=0.f;
     UAnimSequence* ContactClip=nullptr;
     double ContactPhase=-1.,ContactPitch=0.;
     bool TwoHands=false;
@@ -540,6 +557,21 @@ void ULSSwordAnimInstance::BeginSteelContact(const FTransform& HandWorld,const F
     SteelHold=FMath::Clamp(HoldSeconds,0.f,bBind?2.2f:.25f);
     bSteelBind=bBind;
     SteelAge=0.f;
+}
+void ULSSwordAnimInstance::SetAdaptiveGuardTarget(const FTransform& HandWorld,float Dt)
+{
+    if(HandWorld.ContainsNaN()||!HandWorld.GetRotation().IsNormalized()||!FMath::IsFinite(Dt)||Dt<=0.f)
+    {ClearAdaptiveGuardTarget();return;}
+    if(!bAdaptiveGuard)
+    {
+        auto* Mesh=GetSkelMeshComponent();
+        AdaptiveGuardWorld=Mesh?Mesh->GetSocketTransform(TEXT("hand_r"),RTS_World):HandWorld;
+    }
+    if(AdaptiveGuardWorld.ContainsNaN())AdaptiveGuardWorld=HandWorld;
+    const double A=FMath::Clamp(double(Dt)*16.,0.,1.);
+    AdaptiveGuardWorld=FTransform(FQuat::Slerp(AdaptiveGuardWorld.GetRotation(),HandWorld.GetRotation(),A).GetNormalized(),
+        FMath::Lerp(AdaptiveGuardWorld.GetLocation(),HandWorld.GetLocation(),A),HandWorld.GetScale3D());
+    bAdaptiveGuard=true;
 }
 void ULSSwordAnimInstance::SetSteelBindOffset(const FVector& Offset)
 {

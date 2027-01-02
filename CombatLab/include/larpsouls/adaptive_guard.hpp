@@ -1,0 +1,33 @@
+#pragma once
+#include "contact_geometry.hpp"
+#include "sword_defense.hpp"
+namespace larpsouls::combat::adaptive_guard {
+struct Threat{
+    std::uint64_t id=0;
+    double distance2=0.;
+    bool committed=false,visible=false,facing=false;
+};
+inline bool eligible(const Threat& t,double maxDistance2){
+    return t.id&&t.committed&&t.visible&&t.facing&&std::isfinite(t.distance2)&&
+           t.distance2>=0.&&t.distance2<=maxDistance2;
+}
+inline bool better(const Threat& candidate,const Threat& best,double maxDistance2){
+    if(!eligible(candidate,maxDistance2))return false;
+    return !eligible(best,maxDistance2)||candidate.distance2<best.distance2||
+           (candidate.distance2==best.distance2&&candidate.id<best.id);
+}
+// Timed defense is a perfect steel parry only with measured blade contact.
+inline SwordDefenseResult authorize(SwordDefenseResult normal,bool steel,bool enabled=true){
+    if(enabled&&!steel&&normal==SwordDefenseResult::Perfect)return SwordDefenseResult::Block;
+    return normal;
+}
+inline bool contact_before_sample(double steel,double body){
+    return std::isfinite(steel)&&std::isfinite(body)&&steel>=0.&&steel<=1.&&body>=0.&&body<=1.&&steel<=body;
+}
+// Bounded virtual rig target translation; forecast is only animation guidance.
+inline contact::V limited_offset(contact::V delta,double limit){
+    if(!delta.finite()||!std::isfinite(limit)||limit<0.)return {};
+    const double n=delta.length();if(!std::isfinite(n)||n<=1e-12)return {};
+    return delta*(std::min(n,limit)/n);
+}
+}

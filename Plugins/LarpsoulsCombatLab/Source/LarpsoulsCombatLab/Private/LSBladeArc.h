@@ -65,7 +65,7 @@ struct FLSBladeArc
     {
         if(!Clip||!Clip->GetSkeleton()||!(From>=0.&&To<=1.&&To>From&&To-From<=.25)||
             Travel.ContainsNaN()||P[0].ContainsNaN())return false;
-        if(Clip->GetFName()!=TEXT("GS_Attack_A_Fast")&&Clip->GetFName()!=TEXT("GS_Attack_B_Fast"))return false;
+        if(Clip->GetFName()!=TEXT("GS_Attack_A_Fast")&&Clip->GetFName()!=TEXT("GS_Attack_B_Fast")&&Clip->GetFName()!=TEXT("GS_Attack_A_Med"))return false;
         const auto& Ref=Clip->GetSkeleton()->GetReferenceSkeleton();
         const int32 Hand=Ref.FindBoneIndex(TEXT("hand_r"));
         if(Hand==INDEX_NONE)return false;
