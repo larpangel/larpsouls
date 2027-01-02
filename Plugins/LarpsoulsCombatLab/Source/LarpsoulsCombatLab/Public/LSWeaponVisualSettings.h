@@ -26,12 +26,12 @@ public:
     UPROPERTY(Config,EditAnywhere,Category="FirstPerson") FRotator ViewRotation=FRotator(-18,0,-18);
     UPROPERTY(Config,EditAnywhere,Category="FirstPerson",meta=(ClampMin="0.1",ClampMax="2")) float ViewScale=.70f;
     UPROPERTY(Config,EditAnywhere,Category="Charge",meta=(ClampMin="0",ClampMax="20")) float MaxGlow=8.f;
-    UPROPERTY(Config,EditAnywhere,Category="Animation") TSoftObjectPtr<UAnimSequence> NormalAnimation{FSoftObjectPath(TEXT("/Game/Larpsouls/Animations/LS_SlashRun_v3.LS_SlashRun_v3"))};
-    UPROPERTY(Config,EditAnywhere,Category="Animation") TSoftObjectPtr<UAnimSequence> SkillAnimation{FSoftObjectPath(TEXT("/Game/Larpsouls/Animations/LS_SkillRun_v3.LS_SkillRun_v3"))};
-    UPROPERTY(Config,EditAnywhere,Category="Animation") TSoftObjectPtr<UAnimSequence> PlantedNormalAnimation{FSoftObjectPath(TEXT("/Game/Larpsouls/Animations/LS_SlashPlant_v3.LS_SlashPlant_v3"))};
-    UPROPERTY(Config,EditAnywhere,Category="Animation") TSoftObjectPtr<UAnimSequence> PlantedSkillAnimation{FSoftObjectPath(TEXT("/Game/Larpsouls/Animations/LS_SkillPlant_v3.LS_SkillPlant_v3"))};
-    UPROPERTY(Config,EditAnywhere,Category="Animation") TSoftObjectPtr<UAnimSequence> GuardAnimation{FSoftObjectPath(TEXT("/Game/Larpsouls/Animations/LS_SwordGuard_v1.LS_SwordGuard_v1"))};
-    UPROPERTY(Config,EditAnywhere,Category="Animation") TSoftObjectPtr<UAnimSequence> ChargeGuardAnimation{FSoftObjectPath(TEXT("/Game/Larpsouls/Animations/LS_SwordChargeGuard_v1.LS_SwordChargeGuard_v1"))};
+    UPROPERTY(Config,EditAnywhere,Category="Animation") TSoftObjectPtr<UAnimSequence> NormalAnimation{FSoftObjectPath(TEXT("/Game/Larpsouls/Animations/LS_LongSlashRun_v4.LS_LongSlashRun_v4"))};
+    UPROPERTY(Config,EditAnywhere,Category="Animation") TSoftObjectPtr<UAnimSequence> SkillAnimation{FSoftObjectPath(TEXT("/Game/Larpsouls/Animations/LS_LongSkillRun_v4.LS_LongSkillRun_v4"))};
+    UPROPERTY(Config,EditAnywhere,Category="Animation") TSoftObjectPtr<UAnimSequence> PlantedNormalAnimation{FSoftObjectPath(TEXT("/Game/Larpsouls/Animations/LS_LongSlashPlant_v4.LS_LongSlashPlant_v4"))};
+    UPROPERTY(Config,EditAnywhere,Category="Animation") TSoftObjectPtr<UAnimSequence> PlantedSkillAnimation{FSoftObjectPath(TEXT("/Game/Larpsouls/Animations/LS_LongSkillPlant_v4.LS_LongSkillPlant_v4"))};
+    UPROPERTY(Config,EditAnywhere,Category="Animation") TSoftObjectPtr<UAnimSequence> GuardAnimation{FSoftObjectPath(TEXT("/Game/Larpsouls/Animations/LS_LongGuard_v4.LS_LongGuard_v4"))};
+    UPROPERTY(Config,EditAnywhere,Category="Animation") TSoftObjectPtr<UAnimSequence> ChargeGuardAnimation{FSoftObjectPath(TEXT("/Game/Larpsouls/Animations/LS_LongChargeGuard_v4.LS_LongChargeGuard_v4"))};
     UPROPERTY(Config,EditAnywhere,Category="Effects") TSoftObjectPtr<UMaterialInterface> TrailMaterial{FSoftObjectPath(TEXT("/Game/Larpsouls/Weapons/M_LS_VisibleSlashTrail.M_LS_VisibleSlashTrail"))};
     UPROPERTY(Config,EditAnywhere,Category="Effects",meta=(ClampMin=".05",ClampMax=".5")) float TrailLifetime=.22f;
     UPROPERTY(Config,EditAnywhere,Category="Animation") FName AnimationSlot=TEXT("DefaultSlot");
@@ -42,6 +42,7 @@ public:
     UPROPERTY(Config,EditAnywhere,Category="Combat",meta=(ClampMin="1",ClampMax="15")) float BladeSweepRadius=5.f;
     UPROPERTY(Config,EditAnywhere,Category="Combat",meta=(ClampMin="0.1",ClampMax="1")) float AttackSprintMultiplier=.88f;
 };
+
 
 
 

@@ -98,6 +98,8 @@ struct FLSArenaRuntime
     bool bGuardCharging=false,bEnergyActive=false,bRotationOverride=false,bOldOrient=false,bOldUseYaw=false;
     TArray<FTrailSample> TrailSamples;
     float ArcMin=180.f,ArcMax=-180.f;
+    float BaseMinY=0.f,BaseMaxY=0.f,TipMinY=0.f,TipMaxY=0.f,TipMinX=0.f,TipMaxX=0.f;
+    int32 ArcSamples=0;
     TSet<TWeakObjectPtr<AActor>> HitActors;
     FTransform PreviousBlade;
     bool bPreviousBladeValid=false;
@@ -386,7 +388,7 @@ bool ULSArenaBridge::StartSlash(bool bSkill,float Fraction)
     UAnimMontage* Montage=Anim->PlaySlotAnimationAsDynamicMontage(Sequence,S->AnimationSlot,.04f,.08f,Sequence->GetPlayLength()/Duration,1,0.f,0.f);
     if(!Montage)return false;
     State->AttackMontage=Montage;State->SwingTime=0.f;State->bSkillSwing=bSkill;State->SkillFraction=Fraction;
-    State->HitActors.Reset();State->TrailSamples.Reset();State->bPreviousBladeValid=false;State->ArcMin=180.f;State->ArcMax=-180.f;
+    State->HitActors.Reset();State->TrailSamples.Reset();State->bPreviousBladeValid=false;State->ArcMin=180.f;State->ArcMax=-180.f;State->ArcSamples=0;
     State->bRotationOverride=true;State->bOldOrient=Pawn->GetCharacterMovement()->bOrientRotationToMovement;State->bOldUseYaw=Pawn->bUseControllerRotationYaw;
     Pawn->GetCharacterMovement()->bOrientRotationToMovement=false;Pawn->bUseControllerRotationYaw=true;Pawn->SetActorRotation(FRotator(0,Controller->GetControlRotation().Yaw,0));
     UE_LOG(LogTemp,Log,TEXT("LSArena: weighted slash %s %s"),bSkill?TEXT("skill"):TEXT("normal"),bMoving?TEXT("moving"):TEXT("planted"));
@@ -400,7 +402,8 @@ void ULSArenaBridge::StopSlash()
     if(State->bRotationOverride&&Pawn.IsValid()){Pawn->GetCharacterMovement()->bOrientRotationToMovement=State->bOldOrient;Pawn->bUseControllerRotationYaw=State->bOldUseYaw;}
     State->bRotationOverride=false;
     if(State->ArcMax>=State->ArcMin)UE_LOG(LogTemp,Log,TEXT("LSArena: measured blade yaw span %.1f..%.1f deg"),State->ArcMin,State->ArcMax);
-    State->ArcMin=180.f;State->ArcMax=-180.f;
+    if(State->ArcSamples>0)UE_LOG(LogTemp,Log,TEXT("LSArena: actual active blade path samples=%d base width %.1f cm tip width %.1f cm tip forward %.1f..%.1f cm"),State->ArcSamples,State->BaseMaxY-State->BaseMinY,State->TipMaxY-State->TipMinY,State->TipMinX,State->TipMaxX);
+    State->ArcSamples=0;State->ArcMin=180.f;State->ArcMax=-180.f;
     State->AttackMontage.Reset();State->SwingTime=-1.f;
     State->HitActors.Reset();State->bPreviousBladeValid=false;
 }
@@ -447,6 +450,15 @@ void ULSArenaBridge::UpdateSlash(float DeltaTime)
     if(!Active){State->bPreviousBladeValid=false;return;}
     const FTransform Current=Sword->GetComponentTransform();
     const FVector Base=Current.TransformPosition(FVector(0,0,13)),Tip=Current.TransformPosition(FVector(0,0,90));
+    const FVector LocalBase=Pawn->GetActorTransform().InverseTransformPosition(Base),LocalTip=Pawn->GetActorTransform().InverseTransformPosition(Tip);
+    if(State->ArcSamples++==0)
+    {State->BaseMinY=State->BaseMaxY=LocalBase.Y;State->TipMinY=State->TipMaxY=LocalTip.Y;State->TipMinX=State->TipMaxX=LocalTip.X;}
+    else
+    {
+        State->BaseMinY=FMath::Min(State->BaseMinY,static_cast<float>(LocalBase.Y));State->BaseMaxY=FMath::Max(State->BaseMaxY,static_cast<float>(LocalBase.Y));
+        State->TipMinY=FMath::Min(State->TipMinY,static_cast<float>(LocalTip.Y));State->TipMaxY=FMath::Max(State->TipMaxY,static_cast<float>(LocalTip.Y));
+        State->TipMinX=FMath::Min(State->TipMinX,static_cast<float>(LocalTip.X));State->TipMaxX=FMath::Max(State->TipMaxX,static_cast<float>(LocalTip.X));
+    }
     const float Yaw=FMath::FindDeltaAngleDegrees(Pawn->GetActorRotation().Yaw,(Tip-Base).Rotation().Yaw);
     State->ArcMin=FMath::Min(State->ArcMin,Yaw);State->ArcMax=FMath::Max(State->ArcMax,Yaw);
     State->TrailSamples.Add({Base,Tip,0.f,State->bSkillSwing});if(State->TrailSamples.Num()>24)State->TrailSamples.RemoveAt(0);
@@ -528,4 +540,5 @@ void ULSArenaBridge::UpdateTrail(float DeltaTime)
     }
     Trail->CreateMeshSection_LinearColor(0,V,I,N,UV,Colors,Tangents,false);
 }
+
 
