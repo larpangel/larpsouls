@@ -142,7 +142,7 @@ void ULSArenaHud::Sync(TWeakObjectPtr<ULSArenaHud>& SlotRef, APlayerController* 
         W->AddToViewport(-10);
         if (!W->IsInViewport()) return;
         SlotRef = W;
-        W->PushDebug(TEXT("Combat log ready | Tilde: show/hide"),FColor::Silver);
+        W->PushDebug(TEXT("Combat log ready | F10: show/hide"),FColor::Silver);
     }
     W->Hp = ls_hud::follow(W->Hp,H,Dt,S->Response);
     W->Sp = ls_hud::follow(W->Sp,P,Dt,S->Response);
@@ -372,7 +372,7 @@ int32 ULSArenaHud::NativePaint(const FPaintArgs& Args, const FGeometry& Geometry
             FSlateDrawElement::MakeText(List,Base+20,Geometry.ToPaintGeometry(FVector2f(PanelWidth-2*Pad,RowH),
                 FSlateLayoutTransform(FVector2f(Left+Pad,PanelTop+Pad+Row*RowH))),Short,Font,ESlateDrawEffect::None,Color);
         };
-        DrawLog(TEXT("COMBAT LOG   [~]"),FLinearColor(.66f,.87f,.93f,1.f),0);
+        DrawLog(TEXT("COMBAT LOG   [F10]"),FLinearColor(.66f,.87f,.93f,1.f),0);
         DrawLog(LastDefense.Text,LastDefense.Color,1);
         for(int32 I=0;I<Count;++I)
         {

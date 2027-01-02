@@ -1,17 +1,17 @@
 # Directional sword defense v1
 
 RMB press raises the authored B sword pose. RMB held preserves guard; release,
-attack, charge, evade, focus/menu or death clears it. 60–400 ms adjustable perfect window (default 220 ms),
+attack, charge, evade, focus/menu or death clears it. 60Ã¢â‚¬â€œ400 ms adjustable perfect window (default 220 ms),
 450 ms rearm, 140-degree forward cone. Each press costs 3 stamina. Perfect
 consumes the press's one perfect outcome (0 damage; caller staggers enemy);
 subsequent valid held blocks cost 8 stamina and leave 35% damage. Insufficient
 stamina breaks guard. Rear attacks and inactive guard take full damage.
 Gameplay validation must happen at the attacking actor, not by the HUD.
 
-Settings → Experimental / Parry includes a slider and numeric input in ms.
-Each guard snapshots its selected duration. Tilde toggles the bounded 12-entry
+Settings Ã¢â€ â€™ Experimental / Parry includes a slider and numeric input in ms.
+Each guard snapshots its selected duration. F10 toggles the bounded 12-entry
 combat history below the player HUD; the latest defense outcome stays visible.
-F10 opens the UE console instead. Logging/display does not change damage.
+Tilde retains the UE console. Logging/display does not change damage.
 
 Enemy integration: after real validated contact, before dispatching damage,
 call the world subsystem ULSArenaBridge::ResolveIncomingSword(attacker,

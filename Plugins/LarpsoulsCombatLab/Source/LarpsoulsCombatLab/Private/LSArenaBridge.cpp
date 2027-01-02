@@ -341,7 +341,7 @@ bool ULSArenaBridge::Attach(APlayerController* PC,ACharacter* C)
     Bind(EKeys::LeftShift,&ULSArenaBridge::EvadeDown,&ULSArenaBridge::EvadeUp);
     Bind(EKeys::LeftControl,&ULSArenaBridge::SprintDown,&ULSArenaBridge::SprintUp);
     Bind(EKeys::Q,&ULSArenaBridge::LockDown,nullptr);
-    Bind(EKeys::Tilde,&ULSArenaBridge::ToggleCombatLog,nullptr);
+    Bind(EKeys::F10,&ULSArenaBridge::ToggleCombatLog,nullptr);
     FModifyContextOptions Opt;Opt.bIgnoreAllPressedKeysUntilRelease=true;
     Sub->AddMappingContext(Context,100,Opt);
     SetupSword();LoadCombatSFX();

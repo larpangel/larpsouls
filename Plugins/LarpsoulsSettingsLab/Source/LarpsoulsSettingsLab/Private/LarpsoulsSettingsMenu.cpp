@@ -96,7 +96,7 @@ TSharedRef<SWidget> ULSSettingsMenu::RebuildWidget()
         ParrySlider->SetSliderBarColor(FLinearColor(.16f,.22f,.18f));ParrySlider->SetSliderHandleColor(Accent);
         AddRow(WidgetTree,Box,TEXT("Perfect parry window (ms)"),ParryWindow);
         Add(Box,ParrySlider);
-        Add(Box,Label(WidgetTree,TEXT("60 = strict, 220 = default, 400 = forgiving. Applies next guard press. Tilde toggles combat log; F10 opens UE console."),13,Muted));
+        Add(Box,Label(WidgetTree,TEXT("60 = strict, 220 = default, 400 = forgiving. Applies next guard press. F10 toggles combat log; Tilde opens UE console."),13,Muted));
         Add(Box,Label(WidgetTree,TEXT("EXPERIMENTAL / COMBAT FEEDBACK"),13,Muted));
         ImpactIntensity=Number(WidgetTree,0.f,2.f,.05f);
         ImpactDuration=Number(WidgetTree,60.f,250.f,10.f);
