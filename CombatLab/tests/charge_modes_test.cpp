@@ -53,15 +53,45 @@ int main(){
     check(!hold.edge(L,true,450)&&is(hold.advance(590),Start),"fresh cue");
     check(is(hold.edge(L,false,800),Cast),"350ms releases");
     check(!hold.edge(E,true,900)&&!hold.edge(E,false,901),"E ignored in hold mode");
-    check(!hold.edge(L,true,1000)&&!hold.edge(R,true,1010),"RMB during pending tap suppresses");
-    check(!hold.advance(1200)&&!hold.edge(R,false,1201)&&!hold.edge(L,false,1202),"mutual gesture no double");
+    check(!hold.edge(L,true,1000)&&!hold.edge(R,true,1010),"RMB during pending tap does not steal LMB");
+    check(is(hold.advance(1200),Start)&&!hold.edge(R,false,1201)&&is(hold.edge(L,false,1202),Cancel),"LMB priority without parry double");
     check(!hold.edge(R,true,1300)&&is(hold.edge(R,false,1400),Parry),"RMB standalone preview");
-    check(!hold.edge(L,true,1500,false)&&!hold.advance(1700,true)&&!hold.edge(L,false,1900,true),"recovery press never queues");
+    check(!hold.edge(L,true,1500,false)&&is(hold.advance(1700,true),Start)&&is(hold.edge(L,false,1900,true),Cancel),"recovery hold starts fresh");
     check(!hold.edge(L,true,1901)&&is(hold.edge(L,false,1902),Normal),"fresh after recovery");
     check(!hold.edge(L,true,2000)&&is(hold.advance(2140),Start),"charge before interruption");
     check(is(hold.advance(2200,false),Cancel)&&!hold.edge(L,false,2400,true),"eligibility loss cancels");
     check(!hold.edge(L,true,2500)&&!hold.cancel(2550)&&!hold.edge(L,false,2551),"pending tap canceled no normal");
 
+    for(Millis busy:{1,50,140,350,1200,5000}){
+        ChargeInput retry({},ChargeMode::HoldLeft);
+        check(!retry.edge(R,true,0),"guard down");
+        check(!retry.edge(L,true,1,false),"LMB while recovering from guard");
+        check(!retry.poll_left(true,busy,false),"wait without cue");
+        check(!retry.edge(R,false,busy),"no extra parry");
+        auto ready=retry.poll_left(true,busy+1,true);
+        check(is(ready,Start)&&ready->held_ms==0,"first eligible tick starts at zero");
+        check(!retry.poll_left(true,busy+2,true),"no second cue");
+        check(is(retry.edge(L,false,busy+351,true),Cast),"release after fresh minimum");
+        check(!retry.poll_left(false,busy+352,true),"no repeat after release");
+    }
+    ChargeInput retry({},ChargeMode::HoldLeft);
+    check(!retry.edge(L,true,0,false)&&!retry.edge(L,false,100,false)&&
+          !retry.poll_left(false,500,true),"release before ready drops request");
+    check(!retry.edge(L,true,600,false)&&!retry.edge(L,false,900,true)&&
+          !retry.poll_left(false,900,true),"release on first ready frame stays silent");
+    check(!retry.poll_left(true,1000,false)&&is(retry.poll_left(true,1500,true),Start),
+          "missing press recovered from hardware state");
+    check(is(retry.poll_left(true,1700,false),Cancel)&&is(retry.poll_left(true,1800,true),Start),
+          "interrupted hold retries");
+    check(is(retry.poll_left(false,2300,true),Cancel),"missing release cannot cast");
+    check(!retry.edge(L,true,2400)&&!retry.pause_for_action(2410)&&
+          is(retry.poll_left(true,2800,true),Start),"evade preserves held intent");
+    check(is(retry.cancel(2900),Cancel)&&!retry.poll_left(true,3500,true)&&
+          !retry.edge(L,false,3600),"explicit cancel still requires release");
+    check(!retry.edge(R,true,4000)&&!retry.edge(L,true,4010)&&
+          is(retry.advance(4150),Start)&&is(retry.edge(L,false,4400),Cast)&&
+          !retry.edge(L,true,4401,false)&&is(retry.advance(5350),Start),
+          "continued RMB cannot lock next LMB hold");
     ChargeInput modes({},ChargeMode::DedicatedKey);
     check(is(modes.edge(E,true,0),Start),"start mode switch test");
     check(is(modes.set_mode(ChargeMode::HoldLeft,200),Cancel),"mode change cancels visible charge");
