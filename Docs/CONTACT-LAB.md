@@ -2,6 +2,16 @@
 
 Experimental branch based on 85c3293. All gameplay paths stay on the accepted build. There are two independently testable pieces. The native arena predicts outcomes. The opt-in Unreal observer measures actual animated sword crossings, without applying those outcomes.
 
+## Cut damage experiment
+
+After rebuilding, use `ls.ContactProbe cuts 1.15` in standalone PIE with two equipped sword characters. Swing just past the target, barely touch with the tip, then step closer and repeat. Cyan shows the blade. The short red-to-green segment shows the measured length at first contact. The percentage and LogLSContact scale estimate the fraction of authored attack damage. Stop with `ls.ContactProbe off`.
+
+This mode uses the upright movement capsule of the other sampled sword character, including its translation. It can read wider than the visible body. It shows raw contact estimates even outside attack windows and through defenses or walls. It changes no HP. For gameplay use the body decision from simulate after arbitration, never a probe value.
+
+At first touch, penetration is zero. Once a real hit is confirmed, engagement measures how much blade lies within 3 cm of the capsule surface at that instant. This band never extends hit range. A smooth curve reaches full coverage at 18 cm. Multiply coverage by relative inward speed normalized from 12 to 650 cm/s, then map the product onto 10% to 100% of authored damage. Slower contact arrests without chip. Adjust cutBand, fullEdge, fullClosing and chip in Tuning. Only body cuts use this curve. This is for slashes, with no separate thrust profile or edge alignment yet.
+
+A 60 cm test blade moving at 800 cm/s across a 12 cm radius body gave 10.9% grazing, 57.5% partial and 100% broad contact at 15, 30, 60, 120 and 240 FPS. These are examples on one trajectory. A fast tip with substantial engagement can still hit hard. Identical relative motion gives identical results even if both actors translate together.
+
 ## First in-engine check
 
 Build the branch in an isolated project with the accepted content and a full Development Editor module rebuild so Unreal discovers LSContactProbe.cpp. Start standalone PIE with two equipped characters. Open the console and run `ls.ContactProbe draw 1.15`. The last number is the radius in cm, allowed range 0.2 to 4. Use `ls.ContactProbe log 1.15` to omit drawing. Run `ls.ContactProbe off` for totals and to detach. Disabled on startup, in Shipping and in network sessions.
@@ -23,7 +33,7 @@ cl /nologo /std:c++17 /O2 /W4 /WX /EHsc /ICombatLab/include CombatLab/tests/cont
 .\contact_test.exe
 ```
 
-MSVC 14.44 passed 5,708 checks. The fixed seed produced 288 contacts in 4,000 moving pairs, matching all 288 dense witnesses with zero unresolved queries. The reference checks up to 2,049 instants per pair and shares closest-point math. It checks advancement, cannot prove absence of missed events and is supplemented by analytic cases. The timed loop excludes generation and reference search. One local run took 0.904 microseconds per pair over 200,000 queries. Neither this timing nor the UE translation-unit compile establishes in-game performance.
+MSVC 14.44 passed 5,868 checks. The fixed seed produced 288 contacts in 4,000 moving pairs, matching all 288 dense witnesses with zero unresolved queries. The reference checks up to 2,049 instants per pair and shares closest-point math. It checks advancement, cannot prove absence of missed events and is supplemented by analytic cases. The timed loop excludes generation and reference search. One local run took 0.904 microseconds per pair over 200,000 queries. Neither this timing nor the UE translation-unit compile establishes in-game performance.
 
 ## How to use the solver
 

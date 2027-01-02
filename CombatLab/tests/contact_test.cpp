@@ -126,7 +126,62 @@ static void timeline(){
     }
 }
 
+static void cuts(){
+    // Blade runs from y=0 to 60. Translate at constant world velocity.
+    auto slice=[](double y,double speed,int fps,double drift=0.,Tuning tuning=Tuning{}){
+        std::vector<Guard> guards;
+        std::vector<Action> state={{1,11}};
+        for(int i=0;i<fps;++i){
+            double time=double(i)/fps;
+            double x=-30.5+(speed+drift)*time;
+            Rod blade=rod({x,0,0},{x,60,0},{(speed+drift)/fps,0,0});
+            Rod torso=rod({time*drift,y,-10},{time*drift,y,10},{drift/fps,0,0},12);
+            auto f=simulate(time,1./fps,{{11,blade}},{{2,torso}},{},state,guards,tuning);
+            REQUIRE(f.complete);
+            if(f.decisions.empty())continue;
+            REQUIRE(f.decisions.size()==1&&state.front().stopped);
+            auto again=simulate(time,1./fps,{{11,blade}},{{2,torso}},{},state,guards,tuning);
+            REQUIRE(again.decisions.empty());
+            return f.decisions.front();
+        }
+        return Decision{};
+    };
+    auto full=slice(30,800,30),partial=slice(60,800,30),graze=slice(72.9,800,30);
+    REQUIRE(full.result==Result::Cut&&near(full.damage,1));
+    REQUIRE(near(full.event.edge.cm,2*std::sqrt(87.),.001));
+    REQUIRE(partial.damage>.5&&partial.damage<.65);
+    REQUIRE(graze.damage>=.10&&graze.damage<.12);
+    REQUIRE(slice(73.5,800,30).result==Result::Rest);
+    REQUIRE(slice(30,200,30).damage<partial.damage);
+    REQUIRE(slice(30,800,30,450).damage==full.damage);
+    REQUIRE(slice(30,800,30,-450).damage==full.damage);
+    for(int fps:{15,30,60,120,240}){
+        REQUIRE(near(slice(72.9,800,fps).damage,graze.damage,1e-5));
+        REQUIRE(near(slice(60,800,fps).damage,partial.damage,1e-5));
+        REQUIRE(near(slice(30,800,fps).damage,full.damage,1e-5));
+    }
+    // Parallel contact can select the tip as the closest feature despite
+    // substantial edge contact. Reversing endpoint order must not change it.
+    Rod parallel=rod({-20,60,0},{-20,0,0},{30,0,0});
+    Rod torso=rod({0,60,0},{0,36,0},{},12);
+    auto h=sweep(parallel,torso,{1./30});
+    auto span=engagement(parallel,torso,h);
+    REQUIRE(h.status==Status::Impact&&span.cm>=24);
+    std::swap(parallel.base,parallel.tip);
+    auto reverse=sweep(parallel,torso,{1./30});
+    REQUIRE(near(engagement(parallel,torso,reverse).cm,span.cm,.001));
+    REQUIRE(near(cutMultiplier(reverse,engagement(parallel,torso,reverse)),1));
+    auto slow=h;slow.closing=11;
+    REQUIRE(cutMultiplier(slow,span)==0);
+    slow=h;slow.status=Status::Overlap;
+    REQUIRE(cutMultiplier(slow,span)==0);
+    Tuning custom;custom.chip=.25;
+    REQUIRE(slice(72.9,800,30,0,custom).damage>=.25);
+    std::printf("damage: graze %.3f partial %.3f full %.3f\n",graze.damage,partial.damage,full.damage);
+}
+
 static void arena(){
+    cuts();
     const Rod attacker=rod({-20,0,0},{-20,60,0},{40,0,0});
     const Rod defender=rod({20,30,-20},{20,30,20},{-40,0,0});
     std::vector<Weapon> swords={{11,attacker,0,1,.65},{22,defender}};

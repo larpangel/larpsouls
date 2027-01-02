@@ -1,5 +1,6 @@
 #pragma once
 #include "contact_response.hpp"
+#include <type_traits>
 
 namespace larpsouls::contact {
 // Per interval inputs use the same clock. Geometry and action IDs remain
@@ -50,7 +51,11 @@ inline Frame simulate(double now,double seconds,const std::vector<Weapon>& weapo
             if(h.status!=Status::Impact)return;
             const V incoming=weapon.shape.m.center(h.time)-shape.m.center(h.time);
             const double facing=forward.unit().dot(incoming.unit());
-            queue.push_back({now+seconds*h.time,kind,a->id,other,target,h,facing});
+            Candidate event{now+seconds*h.time,kind,a->id,other,target,h,facing};
+            if constexpr(std::is_same_v<std::decay_t<decltype(shape)>,Rod>){
+                if(kind==Kind::Body)event.edge=engagement(weapon.shape,shape,h,tuning);
+            }
+            queue.push_back(event);
         };
         for(const auto& s:solids)
             collect(s.shape,s.shield?Kind::Shield:Kind::Wall,s.owner,s.forward);

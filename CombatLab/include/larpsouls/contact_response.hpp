@@ -16,6 +16,11 @@ struct Tuning {
     double bindSeconds=.14;
     double tieSeconds=.0001;
     double maxKickDegrees=1.25;
+    double cutBand=3;            // cm of surface proximity, only AFTER confirmed contact
+    double fullEdge=18;          // cm of engaged blade
+    double fullClosing=650;      // cm/s normal relative speed
+    double chip=.10;             // fraction of authored damage
+
 };
 struct Action {
     Key owner=0,id=0;
@@ -25,6 +30,44 @@ struct Action {
     bool stopped=false;
     bool launched=false;
 };
+struct EdgeSpan {
+    double from=0,to=0,cm=0;
+};
+// At first touch true penetration is zero. Measure the blade inside a thin
+// surface band at that instant. No future poses or frame-end penetration.
+// A capsule is convex, so the near region is one interval containing alongA.
+inline EdgeSpan engagement(const Rod& blade,const Rod& body,const Hit& h,const Tuning& t={}){
+    if(h.status!=Status::Impact||!(t.cutBand>0))return {};
+    const V p=blade.m.at(blade.base,h.time),edge=blade.m.at(blade.tip,h.time)-p;
+    const V a=body.m.at(body.base,h.time),b=body.m.at(body.tip,h.time);
+    const double radius=blade.radius+body.radius+t.cutBand;
+    auto inside=[&](double u){
+        const V point=p+edge*u;
+        const V delta=point-segments(point,point,a,b).b;
+        return delta.dot(delta)<=radius*radius;
+    };
+    if(!inside(h.alongA))return {};
+    auto boundary=[&](double outside){
+        if(inside(outside))return outside;
+        double within=h.alongA;
+        for(int i=0;i<18;++i){
+            double mid=(within+outside)*.5;
+            if(inside(mid))within=mid;
+            else outside=mid;
+        }
+        return within;
+    };
+    double lo=boundary(0),hi=boundary(1);
+    return {lo,hi,(hi-lo)*edge.length()};
+}
+inline double cutMultiplier(const Hit& h,EdgeSpan span,const Tuning& t={}){
+    if(h.status!=Status::Impact||!(h.closing>0&&h.closing>=t.minimumClosing)||
+       !(t.fullEdge>0&&t.fullClosing>t.minimumClosing))return 0;
+    const double width=sat(span.cm/t.fullEdge);
+    const double drive=sat((h.closing-t.minimumClosing)/(t.fullClosing-t.minimumClosing));
+    const double floorDamage=sat(t.chip);
+    return floorDamage+(1-floorDamage)*width*width*(3-2*width)*drive;
+}
 struct Candidate {
     double at=0;                // absolute game seconds
     Kind kind=Kind::Steel;
@@ -32,6 +75,7 @@ struct Candidate {
     Key target=0;               // stable object ID for walls, hurtboxes, shields
     Hit hit{};
     double facing=0;
+    EdgeSpan edge{};
 };
 struct Decision {
     Candidate event;
@@ -72,7 +116,7 @@ inline Decision classify(const Candidate& c,const Action& a,const Action* b,
         }
     }
     if(c.kind==Kind::Shield){d.result=Result::Rebound;d.stopA=true;return d;}
-    if(c.kind==Kind::Body){d.result=Result::Cut;d.stopA=true;d.damage=1;return d;}
+    if(c.kind==Kind::Body){d.result=Result::Cut;d.stopA=true;d.damage=cutMultiplier(h,c.edge,tuning);return d;}
     if(!b)return d;
     if(!b->attacking&&!b->braced){
         d.result=Result::Displaced;d.stopB=true;return d;

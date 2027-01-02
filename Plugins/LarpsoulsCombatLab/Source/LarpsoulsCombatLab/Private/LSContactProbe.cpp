@@ -8,7 +8,8 @@
 #include "GameFramework/Character.h"
 #include "HAL/IConsoleManager.h"
 #include "DrawDebugHelpers.h"
-#include "larpsouls/contact_geometry.hpp"
+#include "Components/CapsuleComponent.h"
+#include "larpsouls/contact_response.hpp"
 
 #if !UE_BUILD_SHIPPING
 DEFINE_LOG_CATEGORY_STATIC(LogLSContact,Log,All);
@@ -37,7 +38,7 @@ struct FObserver
     TMap<TWeakObjectPtr<ACharacter>,FTrack> Last;
     TSet<uint64> Touching;
     double Radius=1.15;
-    bool Draw=false;
+    bool Draw=false,Cuts=false;
     int64 Pairs=0,Entered=0,Skipped=0,Uncertain=0;
     ~FObserver(){ Stop(); }
 
@@ -59,10 +60,10 @@ struct FObserver
             Stop();return;
         }
         if(!World||!World->IsGameWorld()||World->GetNetMode()!=NM_Standalone||
-           (Args[0]!=TEXT("log")&&Args[0]!=TEXT("draw")))return;
+           (Args[0]!=TEXT("log")&&Args[0]!=TEXT("draw")&&Args[0]!=TEXT("cuts")))return;
         const double Requested=Args.Num()>1?FCString::Atod(*Args[1]):1.15;
         if(!FMath::IsFinite(Requested)||Requested<.2||Requested>4.)return;
-        Stop();Radius=Requested;Scene=World;Draw=Args[0]==TEXT("draw");
+        Stop();Radius=Requested;Scene=World;Cuts=Args[0]==TEXT("cuts");Draw=Cuts||Args[0]==TEXT("draw");
         Pairs=Entered=Skipped=Uncertain=0;
         Handle=FWorldDelegates::OnWorldPostActorTick.AddRaw(this,&FObserver::Tick);
         UE_LOG(LogLSContact,Log,TEXT("shadow mode radius=%.2f cm; no gameplay effects"),Radius);
@@ -119,6 +120,43 @@ struct FObserver
                     Current.TransformPosition(S->BladeTipLocal),FColor::Cyan,false,0.f,0,1.f);
         }
         TSet<uint64> Held;
+        if(Cuts)
+        {
+            // Diagnostic only. Upright movement capsule translated over this interval.
+            // No montage filters, armor, wall or defensive arbitration here.
+            for(const auto& A:Samples)for(const auto& B:Samples)
+            {
+                if(A.Owner==B.Owner)continue;
+                const auto* Capsule=B.Owner->GetCapsuleComponent();
+                if(!Capsule)continue;
+                const auto& Previous=Last.FindChecked(B.Owner);
+                const double R=Capsule->GetScaledCapsuleRadius();
+                const c::V Center=Vec(Previous.Body);
+                const c::V Axis{0,0,Capsule->GetScaledCapsuleHalfHeight()-R};
+                const c::Rod Body{{Center,Vec(B.Owner->GetActorLocation()-Previous.Body)},
+                                  Center-Axis,Center+Axis,R};
+                const uint64 Pair=(uint64(A.Owner->GetUniqueID())<<32)|uint64(B.Owner->GetUniqueID());
+                ++Pairs;
+                const c::Hit H=c::sweep(A.Blade,Body,{Now-Previous.At});
+                const auto End=c::nearest(A.Blade,Body,1.);
+                const bool Latched=Touching.Contains(Pair);
+                if((End.a-End.b).length()<=R+Radius+(Latched?.5:.001))Held.Add(Pair);
+                if(H.status==c::Status::Invalid||H.status==c::Status::Unresolved){++Uncertain;continue;}
+                if(Latched||H.status!=c::Status::Impact||H.closing<=0.)continue;
+                ++Entered;
+                const auto Span=c::engagement(A.Blade,Body,H);
+                const double Scale=c::cutMultiplier(H,Span);
+                const c::V Base=A.Blade.m.at(A.Blade.base,H.time);
+                const c::V Edge=A.Blade.m.at(A.Blade.tip,H.time)-Base;
+                const FColor Color=FColor::MakeRedToGreenColorFromScalar(float(Scale));
+                DrawDebugLine(World,UEVec(Base+Edge*Span.from),UEVec(Base+Edge*Span.to),Color,false,.4f,0,3.f);
+                DrawDebugString(World,UEVec(H.point),FString::Printf(TEXT("%.0f%%"),100.*Scale),nullptr,Color,.4f,true);
+                UE_LOG(LogLSContact,Log,TEXT("cut estimate %s -> %s edge=%.2fcm close=%.1f scale=%.3f"),
+                    *A.Owner->GetName(),*B.Owner->GetName(),Span.cm,H.closing,Scale);
+            }
+            Last=MoveTemp(Next);Touching=MoveTemp(Held);
+            return;
+        }
         for(int32 I=0;I<Samples.Num();++I)for(int32 J=I+1;J<Samples.Num();++J)
         {
             const auto& A=Samples[I];const auto& B=Samples[J];
@@ -161,7 +199,7 @@ struct FObserver
 };
 static FObserver Observer;
 static FAutoConsoleCommandWithWorldAndArgs Command(
-    TEXT("ls.ContactProbe"),TEXT("ls.ContactProbe draw|log [radius_cm] or off. Standalone diagnostics only."),
+    TEXT("ls.ContactProbe"),TEXT("ls.ContactProbe draw|log|cuts [radius_cm] or off. Standalone diagnostics only."),
     FConsoleCommandWithWorldAndArgsDelegate::CreateRaw(&Observer,&FObserver::Command));
 }
 #endif
