@@ -9,3 +9,8 @@ inline TAutoConsoleVariable<int32> GLSGuardPoseResponsive(TEXT("ls.GuardPoseResp
 
 inline TAutoConsoleVariable<int32> GLSPredictOpeningSlash(TEXT("ls.PredictOpeningSlash"),1,
     TEXT("1 match the nearest committed A/B animation for new combo openers; 0 always open A."));
+
+inline TAutoConsoleVariable<float> GLSSteelAssistRadius(TEXT("ls.SteelAssistRadius"),2.8f,
+    TEXT("Game-only blade contact proxy radius on tapered misses, 0 strict; capped at 4 virtual cm."));
+inline TAutoConsoleVariable<int32> GLSClashForecastMs(TEXT("ls.ClashForecastMs"),250,
+    TEXT("Authored animation forecast horizon in game milliseconds, 100-350; not a hit authority."));

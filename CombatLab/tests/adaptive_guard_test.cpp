@@ -1,5 +1,6 @@
 #include "larpsouls/adaptive_guard.hpp"
 #include "larpsouls/animation_timing.hpp"
+#include "larpsouls/gameplay_steel.hpp"
 #include <cassert>
 #include <cstdio>
 #include <vector>
@@ -14,7 +15,7 @@ int main(){
     for(auto r:{SwordDefenseResult::Miss,SwordDefenseResult::Block,SwordDefenseResult::Perfect})
     for(bool steel:{false,true})for(bool enabled:{false,true}){
         auto x=a::authorize(r,steel,enabled);
-        if(r==SwordDefenseResult::Perfect&&enabled&&!steel)assert(x==SwordDefenseResult::Block);
+        if(enabled&&!steel)assert(x==SwordDefenseResult::Miss);
         else assert(x==r);
         ++outcomes;
     }
@@ -52,7 +53,7 @@ int main(){
     // path cannot synthesize a perfect, even inside its timing window.
     combat::SwordDefense def;combat::SwordDefenseRules rules;
     assert(def.begin(0.,rules));
-    assert(a::authorize(def.classify(.10,1.,rules),false)==SwordDefenseResult::Block);
+    assert(a::authorize(def.classify(.10,1.,rules),false)==SwordDefenseResult::Miss);
     assert(a::authorize(def.classify(.10,1.,rules),true)==SwordDefenseResult::Perfect);
     def.consume_perfect();
     assert(a::authorize(def.classify(.11,1.,rules),true)==SwordDefenseResult::Block);
@@ -72,7 +73,7 @@ int main(){
     }
     const auto legacy=a::pose_tuning(false),responsive=a::pose_tuning(true);
     assert(legacy.shift==22.&&legacy.turn==20.&&legacy.follow==16.);
-    assert(responsive.shift==44.&&responsive.turn==58.&&responsive.shoulder<=72.);
+    assert(responsive.shift==38.&&responsive.turn==45.&&responsive.shoulder<=60.);
     int response=0;
     for(double dt:{1./15.,1./30.,1./60.,1./120.,1./240.}){
         double elapsed=0.,oldTarget=0.,newTarget=0.,oldBlend=0.,newBlend=0.;
@@ -80,13 +81,13 @@ int main(){
             using combat::animation::smooth_alpha;
             elapsed+=dt;
             oldTarget+=(1.-oldTarget)*smooth_alpha(dt,legacy.follow);
-            newTarget=i==0?1.:newTarget+(1.-newTarget)*smooth_alpha(dt,responsive.follow);
+            newTarget+=(1.-newTarget)*smooth_alpha(dt,responsive.follow);
             oldBlend+=(1.-oldBlend)*smooth_alpha(dt,legacy.blend);
             newBlend+=(1.-newBlend)*smooth_alpha(dt,responsive.blend);
             const double old=oldTarget*oldBlend*std::min(1.,legacy.raise*elapsed);
             const double improved=newTarget*newBlend*std::min(1.,responsive.raise*elapsed);
             assert(improved>=old-1e-12);
-            if(elapsed>=.1)assert(improved>=.97);
+            if(elapsed>=.15)assert(improved>=.95);
             ++response;
         }
     }
@@ -118,5 +119,32 @@ int main(){
         ++combo;
     }
     std::printf("predictive combo checks=%d\n",combo);
+    int safety=0;
+    for(int i=0;i<100000;++i){
+        const double dt=.001+.12*q(rng),dist=150.*q(rng),angle=3.14*q(rng);
+        const double slew=a::pose_slew(q(rng),dt,dist,angle);
+        assert(slew>=0.&&slew<=1.&&slew*dist<=330.*dt+1e-9&&slew*angle<=9.*dt+1e-9);
+        contact::Hit hit;hit.status=(i&1)?contact::Status::Overlap:contact::Status::Impact;
+        hit.normal={1,0,0};hit.closing=(i%3==0)?0.:100.*q(rng);
+        assert((contact::closingContact(hit).status==contact::Status::Impact)==(hit.closing>0.));
+        ++safety;
+    }
+    // Synthetic game-only parallel proxy cases (no animation data).
+    for(int i=0;i<1000;++i){
+        const double y=4.0+1.4*q(rng);
+        const contact::EdgeBlade A{{{{0,0,0},{0,0,0},{0,0,1},0},{0,0,13},{0,0,90},1.15},{1,0,0},1.};
+        const contact::EdgeBlade B{{{{0,8,0},{0,y-8,0},{0,0,1},0},{0,8,13},{0,8,90},1.15},{1,0,0},1.};
+        const contact::Query qv{1./60.,0.,1.};
+        const auto strict=contact::gameplaySteel(A,B,qv,true,0.);
+        const auto assisted=contact::gameplaySteel(A,B,qv,true,2.8);
+        assert(strict.hit.status==contact::Status::Miss);
+        assert(assisted.assisted&&assisted.hit.status==contact::Status::Impact);
+        auto far=B;far.rod.m.travel={0,4,0};
+        assert(contact::gameplaySteel(A,far,qv,true,2.8).hit.status==contact::Status::Miss);
+        auto resting=B;resting.rod.m.travel={0,0,0};
+        assert(contact::gameplaySteel(A,resting,qv,true,2.8).hit.status==contact::Status::Miss);
+        ++safety;
+    }
+    std::printf("target slew, measured overlap and virtual tolerance checks=%d\n",safety);
     std::printf("adaptive outcomes=%d selection=%d bounded offsets=%d timing=%d virtual gap checks=%d and 6 fixed state checks\n",outcomes,selection,offsets,timing,geometry);
 }

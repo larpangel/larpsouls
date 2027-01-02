@@ -578,8 +578,12 @@ void ULSSwordAnimInstance::SetAdaptiveGuardTarget(const FTransform& HandWorld,fl
     if(AdaptiveGuardWorld.ContainsNaN())AdaptiveGuardWorld=HandWorld;
     const bool Responsive=GLSGuardPoseResponsive.GetValueOnGameThread()!=0;
     const auto GuardTuning=larpsouls::combat::adaptive_guard::pose_tuning(Responsive);
-    // One controlled blend on acquisition, rather than two competing slow filters.
-    const double A=Responsive&&!bAdaptiveGuard?1.:larpsouls::combat::animation::smooth_alpha(Dt,GuardTuning.follow);
+    // Always interpolate from the actual evaluated hand at acquisition.
+    // Slew caps avoid discontinuous target flips between authored samples.
+    double A=larpsouls::combat::animation::smooth_alpha(Dt,GuardTuning.follow);
+    if(Responsive)A=larpsouls::combat::adaptive_guard::pose_slew(A,Dt,
+        FVector::Dist(AdaptiveGuardWorld.GetLocation(),HandWorld.GetLocation()),
+        AdaptiveGuardWorld.GetRotation().AngularDistance(HandWorld.GetRotation()));
     AdaptiveGuardWorld=FTransform(FQuat::Slerp(AdaptiveGuardWorld.GetRotation(),HandWorld.GetRotation(),A).GetNormalized(),
         FMath::Lerp(AdaptiveGuardWorld.GetLocation(),HandWorld.GetLocation(),A),HandWorld.GetScale3D());
     bAdaptiveGuard=true;

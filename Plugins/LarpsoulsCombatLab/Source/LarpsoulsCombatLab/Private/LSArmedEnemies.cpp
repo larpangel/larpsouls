@@ -9,6 +9,7 @@
 #include "larpsouls/armed_enemy.hpp"
 #include "larpsouls/enemy_reflex.hpp"
 #include "larpsouls/tapered_steel.hpp"
+#include "larpsouls/gameplay_steel.hpp"
 #include "larpsouls/blade_bind.hpp"
 #include "LSGameplayCut.h"
 #include "LSAdaptiveGuard.h"
@@ -831,8 +832,8 @@ void ULSArmedEnemies::FindSteel(ACharacter* Player,uint64 Swing,const FLSBladeAr
                PlayerDuration>0.&&PlayerPhase>=0.&&PlayerPhase<1.&&T>=0.&&T<1.&&
                FVector::DistSquared(P->GetActorLocation(),Player->GetActorLocation())<FMath::Square(350.))
             {
-                B.NextForecastAt=Now+.10;
-                const double Horizon=FMath::Min3(.10,(1.-PlayerPhase)*PlayerDuration,(1.-T)*B.ActiveDuration);
+                B.NextForecastAt=Now+.08;
+                const double Horizon=FMath::Min3(FMath::Clamp(GLSClashForecastMs.GetValueOnGameThread(),100,350)/1000.,(1.-PlayerPhase)*PlayerDuration,(1.-T)*B.ActiveDuration);
                 if(Horizon>.01)
                 {
                     const auto PA=LSArmed::blade::clip(PlayerPhase,PlayerPhase+Horizon/PlayerDuration,LSClashOpen(PlayerOpen,PlayerDuration),PlayerClose);
@@ -855,7 +856,7 @@ void ULSArmedEnemies::FindSteel(ACharacter* Player,uint64 Swing,const FLSBladeAr
                                    !Blade(FutureB.At(double(I)/8),FutureB.At(double(I+1)/8),RB))break;
                                 const c::Query Q{Horizon/8,A,Z};
                                 const auto H=c::sweep(RA,RB,Q);
-                                if(H.status==c::Status::Impact&&H.closing>0.)
+                                if(c::closingContact(H).status==c::Status::Impact)
                                 {
                                     UE_LOG(LogLSArmed,Log,TEXT("forecast (not confirmed) %s ahead=%.1fms playerPhase=%.3f enemyPhase=%.3f"),*P->GetName(),1000.*Horizon*(I+H.time)/8.,PlayerPhase,T);
                                     break;
@@ -912,10 +913,12 @@ void ULSArmedEnemies::FindSteel(ACharacter* Player,uint64 Swing,const FLSBladeAr
             };
             UsedTaper=Profile&&E1.valid()&&E2.valid()&&Uniform(Arc.At(L0).GetScale3D())&&
                 Uniform(Other.At(L0).GetScale3D());
-            const auto H=UsedTaper?c::edgeSweep(E1,E2,Q):c::sweep(Attack,Defense,Q);
-            if(LSArmed::Clashes.GetValueOnGameThread()>=3&&H.status!=c::Status::Miss)
+            const auto Result=c::gameplaySteel(E1,E2,Q,UsedTaper,GLSSteelAssistRadius.GetValueOnGameThread());
+            const auto H=Result.hit;
+            if(Result.assisted){UsedTaper=false;UE_LOG(LogLSArmed,Log,TEXT("steel measured tolerance contact %s"),*P->GetName());}
+            if(LSArmed::Clashes.GetValueOnGameThread()>=3&&(H.status!=c::Status::Miss||Result.rawStatus!=c::Status::Miss))
                 UE_LOG(LogLSArmed,Log,TEXT("steel candidate %s attack=%d status=%d closing=%.2f playerPhase=%.3f enemyPhase=%.3f"),
-                *P->GetName(),int32(Attacking),int32(H.status),H.closing,PlayerPhase,EndPhase);
+                *P->GetName(),int32(Attacking),int32(Result.rawStatus),H.closing,PlayerPhase,EndPhase);
             if(H.status!=c::Status::Impact||H.closing<=0.)continue;
             if(Attacking)
             {
@@ -1251,7 +1254,7 @@ void ULSArmedEnemies::PreparePlayerGuard(ACharacter* Player,float DeltaSeconds)
     // Choose a reachable future contact station, then guide the existing arm IK.
     FLSBladeArc Future(EnemyCurrent,EnemyCurrent);
     const auto Tuning=ag::pose_tuning(GLSGuardPoseResponsive.GetValueOnGameThread()!=0);
-    const double Horizon=FMath::Min3(Tuning.horizon,.20*B.ActiveDuration,(B.Duel.close-Phase)*B.ActiveDuration);
+    const double Horizon=FMath::Min3(Tuning.horizon,.30*B.ActiveDuration,(B.Duel.close-Phase)*B.ActiveDuration);
     const bool Forecast=Horizon>.01&&Future.Forecast(B.Graph->SteelClip(),B.Sword->GetRelativeTransform(),
         Phase,Phase+Horizon/B.ActiveDuration,Enemy->GetVelocity()*Horizon);
     double BestGap=1.e20;c::Pair Pair;FVector EnemyAxis=FVector::ZeroVector;
@@ -1324,7 +1327,9 @@ void ULSArmedEnemies::PreparePlayerGuard(ACharacter* Player,float DeltaSeconds)
         const bool Profile=Taper&&EA.valid()&&EB.valid()&&A.GetScale3D().X>0.&&X.GetScale3D().X>0.&&
             A.GetScale3D().Equals(FVector(A.GetScale3D().X),.0001)&&X.GetScale3D().Equals(FVector(X.GetScale3D().X),.0001);
         const c::Query Q{Dt/N,Lo,Hi};
-        const auto H=Profile?c::edgeSweep(EA,EB,Q):c::sweep(RA,RB,Q);
+        const auto Result=c::gameplaySteel(EA,EB,Q,Profile,GLSSteelAssistRadius.GetValueOnGameThread());
+        const auto H=Result.hit;
+        if(Result.assisted)UE_LOG(LogLSArmed,Log,TEXT("guard measured tolerance contact %s"),*Enemy->GetName());
         if(H.status!=c::Status::Impact||H.closing<=0.)continue;
         const double At=(I+H.time)/N;const FVector Contact=UE(H.point);
         const auto GA=PlayerArc.At(At),GB=EnemyArc.At(At);
@@ -1337,10 +1342,10 @@ void ULSArmedEnemies::PreparePlayerGuard(ACharacter* Player,float DeltaSeconds)
         Hit.HandA=Hand.GetRelativeTransform(Current)*GA;
         Hit.HandB=Enemy->GetMesh()->GetSocketTransform(S->HandSocket,RTS_World).GetRelativeTransform(EnemyCurrent)*GB;
         Hit.Point=Contact;Hit.Normal=UE(H.normal);Hit.ShiftA=Hit.Normal*3.;Hit.ShiftB=-Hit.Normal*6.;Hit.Hold=.06f;
-        Hit.AlongA=H.alongA;Hit.AlongB=H.alongB;Hit.Tapered=Profile;Hit.Label=TEXT("player_guard");
+        Hit.AlongA=H.alongA;Hit.AlongB=H.alongB;Hit.Tapered=Profile&&!Result.assisted;Hit.Label=TEXT("player_guard");
         B.PlayerGuardAt=Now-Dt*(1.-At);
         LSTraceEvent(World,TEXT("guard_measured_contact"),Player,Enemy,Hit.Serial,Hit.EnemyPhase,At);
-        UE_LOG(LogLSArmed,Log,TEXT("adaptive guard measured steel %s t=%.3f phase=%.3f tapered=%d"),*Enemy->GetName(),At,Hit.EnemyPhase,int32(Profile));
+        UE_LOG(LogLSArmed,Log,TEXT("adaptive guard measured steel %s t=%.3f phase=%.3f tapered=%d"),*Enemy->GetName(),At,Hit.EnemyPhase,int32(Hit.Tapered));
         break;
     }
 }

@@ -8,7 +8,7 @@ struct PoseTuning {
     double shoulder, elbow, wrist, minReachDot;
 };
 inline constexpr PoseTuning pose_tuning(bool responsive){
-    return responsive ? PoseTuning{.20,95.,44.,58.,34.,36.,30.,72.,82.,55.,-.12}
+    return responsive ? PoseTuning{.25,95.,38.,45.,28.,30.,24.,60.,75.,45.,-.05}
                       : PoseTuning{.14,65.,22.,20.,16.,14.,18.,42.,65.,32.,.1};
 }
 // Choose only a combo opener; subsequent normal animations alternate.
@@ -33,13 +33,22 @@ inline bool better(const Threat& candidate,const Threat& best,double maxDistance
     return !eligible(best,maxDistance2)||candidate.distance2<best.distance2||
            (candidate.distance2==best.distance2&&candidate.id<best.id);
 }
-// Timed defense is a perfect steel parry only with measured blade contact.
+// Experimental guard requires virtual steel contact for both outcomes.
 inline SwordDefenseResult authorize(SwordDefenseResult normal,bool steel,bool enabled=true){
-    if(enabled&&!steel&&normal==SwordDefenseResult::Perfect)return SwordDefenseResult::Block;
+    if(enabled&&!steel)return SwordDefenseResult::Miss;
     return normal;
 }
 inline bool contact_before_sample(double steel,double body){
     return std::isfinite(steel)&&std::isfinite(body)&&steel>=0.&&steel<=1.&&body>=0.&&body<=1.&&steel<=body;
+}
+// A frame-rate-independent slew cap on the interpolated virtual mannequin target.
+inline double pose_slew(double alpha,double dt,double distance,double radians){
+    if(!std::isfinite(alpha)||!std::isfinite(dt)||!std::isfinite(distance)||!std::isfinite(radians)||
+       dt<=0.||distance<0.||radians<0.)return 0.;
+    double a=std::clamp(alpha,0.,1.);
+    if(distance>1e-9)a=std::min(a,330.*dt/distance);
+    if(radians>1e-9)a=std::min(a,9.*dt/radians);
+    return a;
 }
 // Bounded virtual rig target translation; forecast is only animation guidance.
 inline contact::V limited_offset(contact::V delta,double limit){

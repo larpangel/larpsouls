@@ -525,11 +525,16 @@ float ULSArenaBridge::ResolveIncomingSword(AActor* Attacker,AActor* Defender,con
     {
         if(!Technique->TrySpendMobilityStamina(Rules.block_cost)){EndDefense();DefenseHint(TEXT("Guard broken: low stamina"),FColor::Orange);return 1.f;}
         PlayCombatSFX(3,3,Options.SwordImpactVolume*.65f,&ContactPoint);
-        DefenseHint(FString::Printf(TEXT("%s | %.0f ms"),bConfirmedSteel?TEXT("STEEL BLOCK"):TEXT("BODY BLOCK | 35% damage"),Elapsed),FColor::Yellow);
+        DefenseHint(FString::Printf(TEXT("%s | %.0f ms"),bConfirmedSteel?TEXT("STEEL BLOCK"):TEXT("LEGACY BLOCK"),Elapsed),FColor::Yellow);
         UE_LOG(LogTemp,Log,TEXT("LSDefense: BLOCK attacker=%s multiplier=%.2f"),*Attacker->GetName(),Rules.block_multiplier);
         return Rules.block_multiplier;
     }
-    DefenseHint(State->Defense.held()?TEXT("MISS | attack outside guard cone"):TEXT("HIT | no guard held"),FColor::Orange);
+    if(State->Defense.held()&&GLSAdaptiveGuard.GetValueOnGameThread()!=0&&!bConfirmedSteel)
+    {
+        DefenseHint(FString::Printf(TEXT("BLOCK FAILED | no blade contact | %.0f ms"),Elapsed),FColor::Orange);
+        UE_LOG(LogTemp,Log,TEXT("LSDefense: BLOCK FAILED attacker=%s multiplier=1"),*Attacker->GetName());
+    }
+    else DefenseHint(State->Defense.held()?TEXT("MISS | attack outside guard cone"):TEXT("HIT | no guard held"),FColor::Orange);
     return 1.f;
 }
 void ULSArenaBridge::ChargeStarted(){if(CanMobility()&&State){State->bCharging=true;BeginChargeSFX();Hint(TEXT("Charging sword skill"),FColor::Cyan);}else if(Technique)Technique->Interrupt();}

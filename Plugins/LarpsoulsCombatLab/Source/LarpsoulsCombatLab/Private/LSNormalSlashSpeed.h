@@ -16,7 +16,7 @@ inline float LSNormalSlashSpeed()
 }
 
 inline TAutoConsoleVariable<int32> GLSClashLeadMs(
-    TEXT("ls.ClashLeadMs"), 140,
+    TEXT("ls.ClashLeadMs"), 250,
     TEXT("Steel-only lead before each committed damage window, 0 restores strict window. 0-250ms."));
 inline double LSClashOpen(double Open,double Duration)
 {
