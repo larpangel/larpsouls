@@ -28,8 +28,9 @@ public:
     UPROPERTY(Config) float CooldownSeconds = .26f;
     UPROPERTY(Config) float StaggerSeconds = .85f;
     UPROPERTY(Config) float Damage = 1.f;
-    double SampleGuard(class ACharacter* Player,uint64 Swing,const FTransform& Prev,const FTransform& Current,
-                       double From,double To,FVector& Point);
+    void FindSteel(class ACharacter* Player,uint64 Swing,const FTransform& Prev,const FTransform& Current,
+                   double From,double To,struct FLSSteelImpact& Out);
+    bool CommitSteel(class ACharacter* Player,const struct FLSSteelImpact& Hit);
 private:
     void AfterActors(UWorld* World,ELevelTick TickType,float DeltaSeconds);
     TArray<TSharedPtr<FLSArmedBot>> Bots;
@@ -38,4 +39,19 @@ private:
     double NextScan = 0;
     bool bWarned = false;
     bool bBossClaimed = false;
+};
+
+// Value snapshot. The player sweep can still hit an earlier target before
+// committing this candidate, so never retain raw actor pointers here.
+struct FLSSteelImpact
+{
+    TWeakPtr<FLSArmedBot> Bot;
+    uint64 Serial=0;
+    bool Attacking=false;
+    double Time=2.;
+    FTransform HandA=FTransform::Identity,HandB=FTransform::Identity;
+    FVector Point=FVector::ZeroVector,Normal=FVector::ZeroVector;
+    FVector ShiftA=FVector::ZeroVector,ShiftB=FVector::ZeroVector;
+    float Hold=0.f;
+    const TCHAR* Label=TEXT("guard");
 };

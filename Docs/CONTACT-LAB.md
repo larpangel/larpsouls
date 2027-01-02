@@ -1,6 +1,38 @@
 # Contact Lab v1
 
-Experimental branch based on 85c3293. The accepted build is unchanged. Reactive enemy guard now affects standalone gameplay on this branch. The optional observer and native cut estimates remain separate.
+Experimental branch based on 85c3293. The accepted build is unchanged. Attack clashes, reactive enemy guards and arm IK affect standalone gameplay here. The optional observer and native cut estimates remain separate.
+
+## Two attacking blades and arm IK
+
+Build this branch separately with the accepted assets and a full Development Editor rebuild. Start standalone PIE with one armed opponent. No new clips, physics assets or skeleton edits are required. The default is `ls.SteelClash 1`.
+
+1. For a clean attack test set `ls.EnemyGuardMS -1`, `ls.SteelClash 2` and `ls.ContactProbe draw 1.15`. Start at 30 FPS. Let the opponent commit first, then swing across its blade. Try an earlier and a later release. Only the overlapping active intervals count. Yellow probe markers alone include idle crossings.
+2. Look for a "steel" event in LogLSArmed and a stop in LogTemp. Check that both swings break off and neither gets a later melee hit from that swing. A body sample before the clash still counts. Test a charged swing both before and after wave emission.
+3. Magenta marks each right hand target and green marks the evaluated hand. Compare wristError during hold. During the white release line the gap should intentionally grow as animation takes over. Record a clip and the steel log if the offhand detaches or a wrist flips. Repeat at 120 FPS, moving sideways, aiming up/down, in both views and beside a wall.
+4. Restore `ls.EnemyGuardMS 55` and try a guard versus an attack. Test dodge, charge and another slash immediately after contact. `ls.SteelClash 0` disables attack clashes independently of reactive guard. `ls.ContactProbe off` only disables the observer. Restore `ls.SteelClash 1` for normal operation.
+
+### Timing and pose rules
+
+The armed subsystem runs player post-actor sampling before advancing enemy swing histories. The bridge retains a fallback for worlds without that subsystem. Both blade paths use the real endpoints and 1.15 cm radius, independent of assisted body reach. A single earliest clear contact wins. Both original attack paths stop. The enemy sweep still visits samples strictly before the stop fraction. The player's earlier samples and already launched projectiles survive. No perfect-parry reward for crossing two attacking blades.
+
+The model uses relative contact velocity, lever arms and an approximate uniform blade inertia. Balanced slow crossed blades can hold for 140 ms. Glancing blades keep some tangential slide. A hard impact withdraws each grip according to its leverage. Guard interception uses a smaller withdrawal on the defending side. Both actors use the same contact instant. The normal impact sound and camera settings still apply.
+
+The solver reconstructs each hand_r world transform from the interpolated weapon and its actual attachment offset. It uses the evaluated arm rotations as a reference after the existing animation, aim and guard layers. The shoulder can swing by up to 42 degrees from that reference. The elbow follows the current bend plane, targets 3 to 145 degrees of flexion and limits the change to 65 degrees. Wrist correction is capped at 32 degrees. A nearby left hand (under 28 cm) follows the captured grip relative to the solved right hand. Root, legs, spine and bone lengths stay authored. The world target withdraws with critical damping and blends back over 160 ms. Airborne frames, large time gaps, new attacks, dodge, defense, input reset and higher priority reactions can override the correction.
+
+### Limits
+
+This is a short kinematic response, not a persistent physics joint. The first corrected pose is evaluated after detection. Crossings can be visible for a frame. The model cannot guarantee separation beyond arm reach or when a later motion brings the blades together. The current pose supplies the elbow reference even when contact was between frames. A nearby free hand can be misidentified as gripping. Initial overlaps, invalid samples, unresolvable sweeps and missing arm chains do not generate new physical constraints. Only active player versus armed enemy swings and raised enemy guards participate. Walls still use line checks. There is no general crowd solver or multiplayer authority here.
+
+### Verification
+
+From an x64 VS developer shell at the repository root
+
+```
+cl /nologo /std:c++17 /O2 /W4 /WX /EHsc /ICombatLab/include CombatLab/tests/steel_pair_test.cpp
+.\steel_pair_test.exe
+```
+
+336 pair checks passed across 15, 30, 60, 120 and 240 FPS, including symmetry, shared translation, leverage, bind, slide, rebound, parallel and invalid inputs. Combined with the other two suites, 6,240 native checks passed. All three modified Unreal source files compiled individually with UE 5.9 headers. A full module build, animation asset validation and PIE are still pending.
 
 ## Reactive enemy guard
 
@@ -8,7 +40,7 @@ Rebuild the branch in a separate project with the accepted assets. Start standal
 
 Ready armed enemies with a defense clip can reserve a guard when they see an actual player slash within 235 cm, inside their frontal 120 degrees, and aimed generally toward them. No reaction to holding charge alone. An existing attack, charge, montage, cooldown, stagger, airborne state, physical hit reaction or knockback takes priority. Each attempt lasts at most 620 ms after raising, has a further 320 ms cooldown and cannot repeat for the same swing.
 
-The active player slash and guard use both world sword transforms sampled together. A closing steel contact after the raise delay, with clear paths to both grips and blades, interrupts through the existing 80 ms montage stop and impact feedback. Earlier accepted damage stays. An earlier projectile survives, a release at or after interception is suppressed. No automatic cone immunity, perfect parry or stamina reward. Existing assisted body sweeps can still hit first. No general attack-vs-attack interruption, persistent blade constraint, or IK yet.
+The active player slash and guard use both world sword transforms sampled together. A closing steel contact after the raise delay, with clear paths to both grips and blades, interrupts through the existing 80 ms montage stop and impact feedback. Earlier accepted damage stays. An earlier projectile survives, a release at or after interception is suppressed. No automatic cone immunity, perfect parry or stamina reward. Existing assisted body sweeps can still hit first.
 
 Try approaching before the enemy commits, swing straight into the guard, then aim around it. Look for "enemy steel intercepted slash" in LogTemp. Repeat from behind, during a committed bot slash and with guard disabled. Use `ls.ContactProbe draw 1.15` for blade evidence. The observer sees idle crossings too. Check both views at 30 and 120 FPS. If the bot raises but misses, record its blade alignment before changing the radius.
 
@@ -19,7 +51,7 @@ cl /nologo /std:c++17 /O2 /W4 /WX /EHsc /ICombatLab/include CombatLab/tests/enem
 .\enemy_reflex_test.exe
 ```
 
-36 guard checks and 5,868 contact checks passed. The two changed Unreal translation units compiled against UE 5.9. Module linking and PIE are pending.
+36 guard checks and 5,868 contact checks passed.
 
 ## Cut damage experiment
 
@@ -39,7 +71,7 @@ Build the branch in an isolated project with the accepted content and a full Dev
 2. At 30 FPS, cross blades fast, then hold them together and slide apart. Look for one yellow marker per entry, with a normal. A marker is historical and lasts 250 ms. Current poses can already be apart. Re-entry requires separation by another 0.5 cm. Starting overlapped does not earn a clash.
 3. Repeat with a near miss and at 60 FPS. Compare radii 0.8, 1.15 and 1.5 on the same motion. Pick the smallest radius that still reads as touching. Check hilt against tip as well as tip against tip.
 4. Try beside a doorway. Red means a current-world Visibility or Pawn trace obstructed a body-to-grip or grip-to-contact segment. This is a diagnostic, not historical wall CCD. Other actors can obstruct it.
-5. Save LogLSContact lines and the off summary, plus a clip for a surprising contact. u/v are fractions from blade base to tip. Speeds are cm/s. Look for uncertain predictions, skipped transitions and missing pairs. Idle contacts count here. The observer itself never changes gameplay. Disable reactive guards for a baseline comparison.
+5. Save LogLSContact lines and the off summary, plus a clip for a surprising contact. u/v are fractions from blade base to tip. Speeds are cm/s. Look for uncertain predictions, skipped transitions and missing pairs. Idle contacts count here. The observer itself never changes gameplay. Disable attack clashes and reactive guards for a baseline comparison.
 
 The observer samples post-actor tick, using the configured mesh attached to the full-body sword character. It never scales length by assisted reach. It discards changed meshes, scale jumps, gaps over 125 ms, turns above 120 degrees and large position jumps. Inspect discontinuities before increasing radius. Straight interpolation of the grip and shortest-arc rotation cannot recover hidden reversals within one frame.
 
@@ -64,6 +96,6 @@ MSVC 14.44 passed 5,868 checks. The fixed seed produced 288 contacts in 4,000 mo
 
 ## Before enabling broader physical response
 
-First compare captured crossings with video. Then run the full queue in shadow against the existing hit and projectile decisions. Resolve remaining time after each correction, including persistent contacts, release and re-entry. Validate wrist reach and authored recovery in both views before enabling one opponent. This prototype invalidates stopped paths without reconstructing the rest of the frame. It does not yet prevent visual clipping. Leave existing held-input handling intact.
+First compare captured crossings with video. Then run the full queue in shadow against the existing hit and projectile decisions. Resolve remaining time after each correction, including persistent contacts, release and re-entry. Validate wrist reach and authored recovery in both views before increasing the number of opponents. This prototype invalidates stopped paths without reconstructing the rest of the frame. It does not yet prevent visual clipping. Leave existing held-input handling intact.
 
 The observer scans characters and pairs quadratically. For crowds, index swept bounds spatially, partition interacting groups, reuse scratch buffers and track tail cost. For multiplayer, keep the server authoritative over poses, input timestamps, stamina and release. Record both trajectories on the same clock, use persistent network IDs and replicate confirmed outcomes. Engine object IDs in the observer are local only. Floating-point replay across clients is not guaranteed.

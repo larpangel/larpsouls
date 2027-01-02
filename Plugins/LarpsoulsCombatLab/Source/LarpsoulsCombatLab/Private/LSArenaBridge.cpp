@@ -289,6 +289,7 @@ struct FLSArenaRuntime
     TSharedPtr<FLSChargedSlashLedger> SkillLedger;
     bool bProjectileLaunched=false;
     FTransform PreviousBlade,PreviousPawn;
+    double SteelUntil=0.;
     uint64 SlashId=0;
     double PreviousNormalized=0.;
     bool bPreviousBladeValid=false;
@@ -368,7 +369,10 @@ bool ULSArenaBridge::Attach(APlayerController* PC,ACharacter* C)
         {State->bSwordV5=true;UE_LOG(LogTemp,Log,TEXT("LSArena: %s sword locomotion active"),A->IsAuthored()?TEXT("authored"):TEXT("v5 fallback"));}
         else {Mesh->SetAnimInstanceClass(State->PreviousAnimClass.Get());State->PreviousAnimClass.Reset();UE_LOG(LogTemp,Warning,TEXT("LSArena: v5 cutover failed; retaining v4"));}
     }
-    PostActorTickHandle=FWorldDelegates::OnWorldPostActorTick.AddUObject(this,&ULSArenaBridge::SampleSlashAfterActors);
+
+    // GamePreview has no armed subsystem, so keep its standalone sampler.
+    if(!GetWorld()->GetSubsystem<ULSArmedEnemies>())
+        PostActorTickHandle=FWorldDelegates::OnWorldPostActorTick.AddUObject(this,&ULSArenaBridge::SampleSlashAfterActors);
     Hint(TEXT("Combat Lab: Space jump | Ctrl sprint | Shift evade | Q lock | sword skill controls in Settings"));
     return true;
 }
@@ -585,6 +589,10 @@ void ULSArenaBridge::ClearInputs()
 {
     if(!State)return;
     EndDefense();State->LastPerfect=-100.;
+    State->SteelUntil=0.;
+    if(Pawn.IsValid()&&Pawn->GetMesh())
+        if(auto* Graph=Cast<ULSSwordAnimInstance>(Pawn->GetMesh()->GetAnimInstance()))
+            Graph->CancelSteelContact();
     if(auto* Hud=State->ArenaHud.Get())Hud->ClearPerfectParry();
     if(Technique)Technique->ResetAfterInputFlush();
     State->Mouse.Reset();State->bChargeRearm=true;State->bChargeCancelPending=false;State->Sprint.reset_after_input_flush();StopChargeSFX();
@@ -688,6 +696,10 @@ void ULSArenaBridge::Tick(float DeltaTime)
     if(State->bSwordV5)
         if(auto* A=Cast<ULSSwordAnimInstance>(C->GetMesh()->GetAnimInstance()))
         {
+            if(Technique->IsEvadeBusy()||State->bCharging||State->Defense.held())
+            {
+                A->CancelSteelContact();State->SteelUntil=0.;
+            }
             A->SetCombatVisualState(State->bSprintActive,State->bCharging,State->AttackMontage.IsValid());
             A->SetDefenseVisualState(State->Defense.held(),float(W->GetTimeSeconds()-State->LastPerfect));
         }
@@ -806,7 +818,7 @@ void ULSArenaBridge::UpdateSword(float DeltaTime)
 {
     (void)DeltaTime;
     auto* C=Pawn.Get();if(!State||!IsValid(Sword)||!C||!C->GetMesh())return;
-    if(ViewSword)ViewSword->SetCombatMotionActive(State->bCharging||State->AttackMontage.IsValid()||State->Defense.held());
+    if(ViewSword)ViewSword->SetCombatMotionActive(GetWorld()->GetTimeSeconds()<State->SteelUntil||State->bCharging||State->AttackMontage.IsValid()||State->Defense.held());
     const auto* S=GetDefault<ULSWeaponVisualSettings>();
     const FName Socket=S->HandSocket;
     if(!C->GetMesh()->DoesSocketExist(Socket)){Sword->SetVisibility(false);return;}
@@ -865,6 +877,8 @@ bool ULSArenaBridge::StartSlash(bool bSkill,float Fraction)
     EndDefense();
     State->bAlternateNext=!bSkill&&bAuthored&&!bAlternate;
     State->LastNormalAttackAt=bSkill?-100.:Now;
+    if(auto* Graph=Cast<ULSSwordAnimInstance>(Anim))Graph->CancelSteelContact();
+    State->SteelUntil=0.;
     ++State->SlashId;
     State->AttackMontage=Montage;State->bSkillSwing=bSkill;State->SkillFraction=Fraction;
     State->BladeDiag=FBladeDiag{};State->BladeDiag.Mode=BladeDiagMode();
@@ -895,6 +909,12 @@ bool ULSArenaBridge::StartSlash(bool bSkill,float Fraction)
     State->PreviousBlade=Sword->GetRelativeTransform()*Mesh->GetSocketTransform(S->HandSocket,RTS_World);
     State->PreviousPawn=Pawn->GetActorTransform();State->PreviousNormalized=0.;
     State->bPreviousBladeValid=!State->PreviousBlade.ContainsNaN()&&!State->PreviousPawn.ContainsNaN();
+    if(State->bPreviousBladeValid)
+        if(auto* Armed=GetWorld()->GetSubsystem<ULSArmedEnemies>())
+        {
+            FLSSteelImpact Initial;
+            Armed->FindSteel(Pawn.Get(),State->SlashId,State->PreviousBlade,State->PreviousBlade,0.,0.,Initial);
+        }
     UE_LOG(LogTemp,Log,TEXT("LSArena: weighted slash %s %s clip=%s aimPitch=%.1f"),bSkill?TEXT("skill"):TEXT("normal"),bMoving?TEXT("moving"):TEXT("planted"),*Sequence->GetName(),Controller->GetControlRotation().GetNormalized().Pitch);
     return true;
 }
@@ -1081,10 +1101,11 @@ void ULSArenaBridge::UpdateSlash(float DeltaTime)
     if(Normalized<PreviousNormalized){Diag.StopReason=TEXT("montage_rewind");StopSlash();return;}
 
     const auto Interval=blade::clip(PreviousNormalized,Normalized,State->ActiveOpen,State->ActiveClose);
-    FVector GuardPoint=FVector::ZeroVector;
+    FLSSteelImpact Steel;
     auto* Armed=GetWorld()->GetSubsystem<ULSArmedEnemies>();
-    const double GuardAt=Armed?Armed->SampleGuard(Pawn.Get(),State->SlashId,Prev,Current,
-        Interval?Interval->begin:0.,Interval?Interval->end:0.,GuardPoint):2.;
+    if(Armed)Armed->FindSteel(Pawn.Get(),State->SlashId,Prev,Current,
+        Interval?Interval->begin:0.,Interval?Interval->end:0.,Steel);
+    const double GuardAt=Steel.Time;
     if(!Interval)
     {
         if(Diag.Mode)
@@ -1206,11 +1227,12 @@ void ULSArenaBridge::UpdateSlash(float DeltaTime)
     for(int32 Step=0;Step<=Steps;++Step)
     {
         const double Alpha=FMath::Lerp(Interval->begin,Interval->end,static_cast<double>(Step)/Steps);
-        if(Alpha>=GuardAt)
+        if(Alpha>=GuardAt&&Armed&&Armed->CommitSteel(Pawn.Get(),Steel))
         {
-            Diag.StopReason=TEXT("guard_steel");
-            ImpactFeedback(TEXT("guard_steel"),6,GuardPoint);
-            UE_LOG(LogTemp,Log,TEXT("LSArena: enemy steel intercepted slash at %.3f"),GuardPosition);
+            State->SteelUntil=GetWorld()->GetTimeSeconds()+Steel.Hold+.16;
+            Diag.StopReason=Steel.Attacking?TEXT("attack_steel"):TEXT("guard_steel");
+            ImpactFeedback(TEXT("steel"),6,Steel.Point);
+            UE_LOG(LogTemp,Log,TEXT("LSArena: enemy steel intercepted slash at %.3f (%s)"),GuardPosition,Steel.Label);
             StopSlash();
             return;
         }

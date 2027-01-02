@@ -95,6 +95,7 @@ private:
     int32 SFXSerial=0;
     int32 BladeIndex=INDEX_NONE;
     TArray<uint32> BindingHandles;
+    friend class ULSArmedEnemies;
     FDelegateHandle PostActorTickHandle;
 };
 

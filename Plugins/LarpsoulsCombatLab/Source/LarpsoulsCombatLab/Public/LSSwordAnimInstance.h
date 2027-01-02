@@ -22,6 +22,11 @@ public:
     void SetCombatVisualState(bool bSprint,bool bCharge,bool bAttack);
     bool HasDefensePose() const { return DefensePose!=nullptr; }
     void SetDefenseVisualState(bool bHeld,float SuccessAge);
+    // HandWorld is the right hand bone at the instant of steel contact.
+    void BeginSteelContact(const FTransform& HandWorld,const FVector& OutwardWorld,float HoldSeconds,float RetreatCM);
+    void DrawSteelError() const;
+    FVector SteelTarget() const;
+    void CancelSteelContact(){SteelAge=1.f;}
     virtual void NativeInitializeAnimation() override;
 protected:
     virtual FAnimInstanceProxy* CreateAnimInstanceProxy() override;
@@ -35,4 +40,9 @@ private:
     bool bDefenseVisual=false;
     float DefenseSuccessAge=100.f;
     bool bSprintVisual=false,bChargeVisual=false,bAttackVisual=false;
+    FTransform SteelWorld=FTransform::Identity,SteelGrip=FTransform::Identity;
+    FVector SteelOut=FVector::ZeroVector;
+    FQuat SteelPose[6]{};
+    float SteelAge=1.f,SteelHold=0.f,SteelTravel=0.f;
+    bool bSteelTwoHands=false;
 };
