@@ -98,5 +98,25 @@ int main(){
         ++response;
     }
     std::printf("responsive guard checks=%d\n",response);
+    int combo=0;
+    for(int side:{-1,0,1})for(int i=0;i<1000;++i){
+        const double duration=.70+.95*q(rng);
+        const double gap=.05+.20*q(rng);
+        assert(!a::combo_continues(100.,duration,1.5,true));
+        bool alternate=a::choose_alternate(false,false,side);
+        assert(alternate==(side==1));
+        for(int j=0;j<5;++j){
+            const bool continuing=a::combo_continues(duration+gap,duration,1.5,true);
+            assert(continuing);
+            const bool next=a::choose_alternate(continuing,!alternate,(j&1));
+            assert(next!=alternate);
+            alternate=next;++combo;
+        }
+        assert(!a::combo_continues(std::max(1.5,duration+.30)+.001,duration,1.5,true));
+        assert(a::combo_continues(1.5,duration,1.5,false));
+        assert(!a::combo_continues(1.501,duration,1.5,false));
+        ++combo;
+    }
+    std::printf("predictive combo checks=%d\n",combo);
     std::printf("adaptive outcomes=%d selection=%d bounded offsets=%d timing=%d virtual gap checks=%d and 6 fixed state checks\n",outcomes,selection,offsets,timing,geometry);
 }

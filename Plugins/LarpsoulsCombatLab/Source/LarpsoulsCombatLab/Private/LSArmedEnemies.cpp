@@ -1166,6 +1166,51 @@ void ULSArmedEnemies::ClearPlayerGuard()
     GuardTrackPlayer.Reset();PreviousGuardAt=-1.;LastGuardPoseTrace=LastGuardPlanTrace=-100.;
 }
 
+TSharedPtr<FLSArmedBot> ULSArmedEnemies::FindCommittedAttacker(ACharacter* Player) const
+{
+    namespace ag=larpsouls::combat::adaptive_guard;
+    auto* World=GetWorld();
+    if(!World||!Player)return {};
+    // Nearest living, visible, committed attacker in the existing front cone.
+    const FVector Forward=FRotator(0,Player->GetControlRotation().Yaw,0).Vector();
+    ag::Threat Best{};TSharedPtr<FLSArmedBot> Selected;
+    for(const auto& Bot:Bots)
+    {
+        auto& B=*Bot;auto* Enemy=B.Pawn.Get();auto* M=B.Swing.Get();
+        if(!LSArmed::Alive(Enemy,TEXT("BP_CombatEnemy_C"))||!Enemy->GetMesh()||!B.Graph.IsValid()||
+           !B.Sword.IsValid()||!M||M->GetPlayLength()<=0.||!B.Duel.running||B.Duel.spent||
+           B.Victim.Get()!=Player||!B.Graph->Montage_IsPlaying(M)||!Enemy->GetCharacterMovement()||
+           !Enemy->GetCharacterMovement()->IsMovingOnGround()||Enemy->GetMesh()->IsAnySimulatingPhysics())continue;
+        const FVector Dir=Enemy->GetActorLocation()-Player->GetActorLocation();
+        const double Phase=B.Graph->Montage_GetPosition(M)/M->GetPlayLength();
+        if(!FMath::IsFinite(Phase)||Phase<0.||Phase>B.Duel.close)continue;
+        const double D2=Dir.SizeSquared();
+        const bool Facing=FVector::DotProduct(Forward,Dir.GetSafeNormal2D())>=.3420201433;
+        if(D2>240.*240.||!Facing)continue;
+        const ag::Threat Candidate{std::uint64_t(Enemy->GetUniqueID()),D2,true,
+            LSArmed::Clear(World,Enemy,Player,Player->GetActorLocation(),Enemy->GetActorLocation()),Facing};
+        if(ag::better(Candidate,Best,240.*240.)){Best=Candidate;Selected=Bot;}
+    }
+    return Selected;
+}
+
+int32 ULSArmedEnemies::PredictedOpeningSlash(ACharacter* Player,ACharacter*& OutEnemy,uint64& OutSerial) const
+{
+    OutEnemy=nullptr;OutSerial=0;
+    if(!GLSPredictOpeningSlash.GetValueOnGameThread())return -1;
+    const auto Selected=FindCommittedAttacker(Player);
+    if(!Selected||!Selected->Graph.IsValid())return -1;
+    const auto* Graph=Selected->Graph.Get();
+    const auto* Clip=Graph->SteelClip();
+    if(!Clip||!Graph->IsAuthored())return -1;
+    int32 Side=-1;
+    if(Clip==Graph->AttackClip(false,false))Side=0;
+    else if(Graph->HasAlternateAttack()&&Clip==Graph->AttackClip(false,true))Side=1;
+    // A charged/medium clip has no A/B equivalent: don't invent one.
+    if(Side>=0){OutEnemy=Selected->Pawn.Get();OutSerial=Selected->Duel.serial;}
+    return Side;
+}
+
 void ULSArmedEnemies::PreparePlayerGuard(ACharacter* Player,float DeltaSeconds)
 {
     namespace ag=larpsouls::combat::adaptive_guard;
@@ -1191,24 +1236,7 @@ void ULSArmedEnemies::PreparePlayerGuard(ACharacter* Player,float DeltaSeconds)
     GuardTrackPlayer=Player;PreviousPlayerGuardGrip=Current;PreviousGuardAt=Now;
     LSTracePose(Player,TEXT("player_guard"),nullptr,0,0.,Current,Current.TransformPosition(S->BladeBaseLocal),Current.TransformPosition(S->BladeTipLocal),LastGuardPoseTrace);
 
-    // Nearest living, visible, committed attacker in the existing front cone.
-    const FVector Forward=FRotator(0,Player->GetControlRotation().Yaw,0).Vector();
-    ag::Threat Best{};TSharedPtr<FLSArmedBot> Selected;
-    for(const auto& Bot:Bots)
-    {
-        auto& B=*Bot;auto* Enemy=B.Pawn.Get();auto* M=B.Swing.Get();
-        if(!LSArmed::Alive(Enemy,TEXT("BP_CombatEnemy_C"))||!Enemy->GetMesh()||!B.Graph.IsValid()||
-           !B.Sword.IsValid()||!M||M->GetPlayLength()<=0.||!B.Duel.running||B.Duel.spent||
-           B.Victim.Get()!=Player||!B.Graph->Montage_IsPlaying(M)||!Enemy->GetCharacterMovement()||
-           !Enemy->GetCharacterMovement()->IsMovingOnGround()||Enemy->GetMesh()->IsAnySimulatingPhysics())continue;
-        const FVector Dir=Enemy->GetActorLocation()-Player->GetActorLocation();
-        const double D2=Dir.SizeSquared();
-        const bool Facing=FVector::DotProduct(Forward,Dir.GetSafeNormal2D())>=.3420201433;
-        if(D2>240.*240.||!Facing)continue;
-        const ag::Threat Candidate{std::uint64_t(Enemy->GetUniqueID()),D2,true,
-            LSArmed::Clear(World,Enemy,Player,Player->GetActorLocation(),Enemy->GetActorLocation()),Facing};
-        if(ag::better(Candidate,Best,240.*240.)){Best=Candidate;Selected=Bot;}
-    }
+    const auto Selected=FindCommittedAttacker(Player);
     if(!Selected){Graph->ClearAdaptiveGuardTarget();return;}
     auto& B=*Selected;auto* Enemy=B.Pawn.Get();auto* M=B.Swing.Get();
     const double Phase=B.Graph->Montage_GetPosition(M)/M->GetPlayLength();

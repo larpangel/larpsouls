@@ -30,6 +30,7 @@ public:
     UPROPERTY(Config) float CooldownSeconds = .26f;
     UPROPERTY(Config) float StaggerSeconds = .85f;
     UPROPERTY(Config) float Damage = 1.f;
+    int32 PredictedOpeningSlash(ACharacter* Player,ACharacter*& OutEnemy,uint64& OutSerial) const;
     void FindSteel(class ACharacter* Player,uint64 Swing,const struct FLSBladeArc& Arc,
                    double From,double To,struct FLSSteelImpact& Out,
                    double GuardFrom=0.,double GuardTo=0.,double PlayerPhase=0.,double PlayerDuration=0.,
@@ -46,6 +47,7 @@ private:
     TSharedPtr<FLSBladeBindState> BladeBind;
     void AdvanceBladeBind(ACharacter* Player,double Now);
     void FinishBladeBind(bool bCancelled,bool bEscaped=false);
+    TSharedPtr<FLSArmedBot> FindCommittedAttacker(ACharacter* Player) const;
     void PreparePlayerGuard(ACharacter* Player,float DeltaSeconds);
     void ClearPlayerGuard();
     TWeakObjectPtr<ACharacter> GuardTrackPlayer;

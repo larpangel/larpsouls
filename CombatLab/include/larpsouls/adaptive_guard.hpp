@@ -11,6 +11,14 @@ inline constexpr PoseTuning pose_tuning(bool responsive){
     return responsive ? PoseTuning{.20,95.,44.,58.,34.,36.,30.,72.,82.,55.,-.12}
                       : PoseTuning{.14,65.,22.,20.,16.,14.,18.,42.,65.,32.,.1};
 }
+// Choose only a combo opener; subsequent normal animations alternate.
+inline bool combo_continues(double elapsed,double previousDuration,double reset,bool adaptive){
+    if(!std::isfinite(elapsed)||!std::isfinite(previousDuration)||!std::isfinite(reset)||elapsed<0.||previousDuration<0.||reset<0.)return false;
+    return elapsed<=(adaptive?std::max(reset,previousDuration+.30):reset);
+}
+inline bool choose_alternate(bool followup,bool nextAlternate,int predictedSide){
+    return followup?nextAlternate:predictedSide==1;
+}
 struct Threat{
     std::uint64_t id=0;
     double distance2=0.;

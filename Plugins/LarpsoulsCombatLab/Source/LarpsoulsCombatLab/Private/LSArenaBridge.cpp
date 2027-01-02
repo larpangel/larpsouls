@@ -272,7 +272,7 @@ struct FLSArenaRuntime
     double LockRemainder=0.0;
     bool bSprintActive=false,bInputsBlocked=false,bNormalHeld=false;
     bool bCharging=false,bSkillSwing=false,bSwordV5=false,bAlternateNext=false;
-    double LastNormalAttackAt=-100.;
+    double LastNormalAttackAt=-100.,LastNormalDuration=0.;
     TWeakObjectPtr<UClass> PreviousAnimClass;
     float SkillFraction=0.f;
     double SwingDuration=0.,ActiveOpen=0.,ActiveClose=0.;
@@ -918,12 +918,23 @@ bool ULSArenaBridge::StartSlash(bool bSkill,float Fraction)
     const bool bMoving=Pawn->GetVelocity().SizeSquared2D()>2500.f||!MovementAxes().IsNearlyZero();
     UAnimSequence* Sequence=bMoving?(bSkill?S->SkillAnimation.LoadSynchronous():S->NormalAnimation.LoadSynchronous()):(bSkill?S->PlantedSkillAnimation.LoadSynchronous():S->PlantedNormalAnimation.LoadSynchronous());
     bool bAlternate=false;
+    ACharacter* OpeningEnemy=nullptr;uint64 OpeningEnemySerial=0;
     const double Now=GetWorld()->GetTimeSeconds();
     if(State->bSwordV5)
     {
         if(auto* SwordAnim=Cast<ULSSwordAnimInstance>(Anim))
         {
-            bAlternate=!bSkill&&SwordAnim->HasAlternateAttack()&&State->bAlternateNext&&Now-State->LastNormalAttackAt<=S->NormalComboResetSeconds;
+            if(!bSkill&&SwordAnim->HasAlternateAttack())
+            {
+                namespace ag=larpsouls::combat::adaptive_guard;
+                const bool Predict=GLSPredictOpeningSlash.GetValueOnGameThread()!=0;
+                const bool Continuing=ag::combo_continues(Now-State->LastNormalAttackAt,State->LastNormalDuration,S->NormalComboResetSeconds,Predict);
+                int32 Side=-1;
+                if(Predict&&!Continuing)
+                    if(auto* Armed=GetWorld()->GetSubsystem<ULSArmedEnemies>())
+                        Side=Armed->PredictedOpeningSlash(Pawn.Get(),OpeningEnemy,OpeningEnemySerial);
+                bAlternate=ag::choose_alternate(Continuing,State->bAlternateNext,Side);
+            }
             Sequence=SwordAnim->AttackClip(bSkill,bAlternate);
         }
         else return false;
@@ -946,10 +957,17 @@ bool ULSArenaBridge::StartSlash(bool bSkill,float Fraction)
     EndDefense();
     State->bAlternateNext=!bSkill&&bAuthored&&!bAlternate;
     State->LastNormalAttackAt=bSkill?-100.:Now;
+    State->LastNormalDuration=bSkill?0.:Duration;
     if(auto* Graph=Cast<ULSSwordAnimInstance>(Anim))Graph->SetSteelSource(Sequence);
     State->SteelUntil=0.;
     ++State->SlashId;State->LastAnimationTrace=-100.;
     LSTraceEvent(GetWorld(),TEXT("player_swing_start"),Pawn.Get(),nullptr,State->SlashId,0.,Duration);
+    if(OpeningEnemy)
+    {
+        LSTraceEvent(GetWorld(),bAlternate?TEXT("opening_slash_match_b"):TEXT("opening_slash_match_a"),
+            Pawn.Get(),OpeningEnemy,State->SlashId,0.,double(OpeningEnemySerial));
+        UE_LOG(LogTemp,Log,TEXT("LSArena: predictive combo opener %s matched %s"),bAlternate?TEXT("B"):TEXT("A"),*OpeningEnemy->GetName());
+    }
     State->AttackMontage=Montage;State->bSkillSwing=bSkill;State->SkillFraction=Fraction;
     State->BladeDiag=FBladeDiag{};State->BladeDiag.Mode=BladeDiagMode();
     const FLSOptions Options=ULSOptionsLibrary::LoadOptions();
