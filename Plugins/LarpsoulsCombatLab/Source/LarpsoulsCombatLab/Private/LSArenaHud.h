@@ -46,6 +46,8 @@ public:
         ACharacter* Player, ULarpsoulsTechniqueComponent* Pool, ACharacter* Target, float Dt);
     static void Stop(TWeakObjectPtr<ULSArenaHud>& SlotRef);
     void PulsePerfectParry();
+    void PushDebug(const FString& Text,FColor Color,bool bDefense=false);
+    void ToggleDebug(){bDebugVisible=!bDebugVisible;}
     void ClearPerfectParry(){ParryAt=-100.;}
 protected:
     virtual void NativeDestruct() override;
@@ -58,6 +60,10 @@ private:
         float Last = -1, Fill = -1, Display = -1;
         double Until = -1;
     };
+    struct FDebugLine{FString Text;FLinearColor Color;};
+    TArray<FDebugLine> DebugLines;
+    FDebugLine LastDefense{TEXT("Parry: waiting for incoming sword contact"),FLinearColor(.7f,.8f,.85f,1.f)};
+    bool bDebugVisible=true;
     TArray<FEnemy> Enemies;
     TMap<TWeakObjectPtr<UWidget>, ESlateVisibility> Hidden;
     float Hp = -1, Sp = -1;

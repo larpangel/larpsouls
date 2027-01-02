@@ -18,6 +18,17 @@ foreach($key in @('MouseX','MouseY','Mouse2D')){
     if($s -notmatch $pattern){throw "Unexpected $key axis config, inspect manually"}
     $s=[regex]::Replace($s,$pattern,'${1}1.000000${2}')
 }
+# Reserve Tilde for the temporary combat log. Keep a separate UE console
+# binding and preserve unrelated input settings/other console keys.
+$section='(?m)^\[/Script/Engine.InputSettings\]\r?$'
+if($s -notmatch $section){throw 'Missing InputSettings section'}
+$s=[regex]::Replace($s,'(?m)^\+?ConsoleKeys=Tilde\r?\n','')
+if($s -notmatch '(?m)^-ConsoleKeys=Tilde\r?$'){
+    $s=[regex]::Replace($s,$section,{param($m) $m.Value.TrimEnd("`r")+"`n-ConsoleKeys=Tilde"})
+}
+if($s -notmatch '(?m)^\+ConsoleKeys=F10\r?$'){
+    $s=[regex]::Replace($s,$section,{param($m) $m.Value.TrimEnd("`r")+"`n+ConsoleKeys=F10"})
+}
 $d=Get-Content -LiteralPath $descriptor -Raw | ConvertFrom-Json
 foreach($name in @('LarpsoulsCameraLab','LarpsoulsSettingsLab','LarpsoulsCombatLab')){
     $found=@($d.Plugins|Where-Object Name -eq $name)

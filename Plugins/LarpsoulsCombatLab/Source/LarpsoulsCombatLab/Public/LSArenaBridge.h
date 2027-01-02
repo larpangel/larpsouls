@@ -67,7 +67,10 @@ private:
     void UpdateTrail(float DeltaTime);
     UFUNCTION() void NormalAttack();
     void BeginDefense();
-    void EndDefense();
+    void EndDefense(bool bReportWhiff=false);
+    void ToggleCombatLog();
+    void Hint(const FString& Text,FColor Color=FColor::Silver);
+    void DefenseHint(const FString& Text,FColor Color,bool bSticky=true);
     UFUNCTION() void ChargeStarted();
     UFUNCTION() void ChargeCancelled();
     UFUNCTION() void SkillAccepted(float Fraction);

@@ -30,6 +30,7 @@ bool ULSOptionsLibrary::IsValidOptions(const FLSOptions& O)
         FMath::IsFinite(O.SwordImpactVolume)&&O.SwordImpactVolume>=0.f&&O.SwordImpactVolume<=1.5f&&
         FMath::IsFinite(O.SwordChargeVolume)&&O.SwordChargeVolume>=0.f&&O.SwordChargeVolume<=1.5f&&
         FMath::IsFinite(O.PlayerHudLength)&&O.PlayerHudLength>=.65f&&O.PlayerHudLength<=1.6f&&
+        O.ParryWindowMS>=60&&O.ParryWindowMS<=400&&
         (O.ChargeInputMode==ELSChargeInputMode::DedicatedKey||O.ChargeInputMode==ELSChargeInputMode::HoldLMB||O.ChargeInputMode==ELSChargeInputMode::LegacyChord)&&
         (O.GraphicsProfile==ELSGraphicsProfile::Laptop||O.GraphicsProfile==ELSGraphicsProfile::Cinematic);
 }

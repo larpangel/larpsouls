@@ -1,5 +1,6 @@
 #pragma once
 #include <cmath>
+#include <algorithm>
 namespace larpsouls::combat {
 enum class SwordDefenseResult { Miss, Block, Perfect };
 struct SwordDefenseRules {
@@ -7,6 +8,7 @@ struct SwordDefenseRules {
     double front_dot=.3420201433; // 140-degree facing cone
     float block_multiplier=.35f;
     int start_cost=3, block_cost=8;
+    static SwordDefenseRules with_window_ms(int ms){SwordDefenseRules r;r.perfect_seconds=std::clamp(ms,60,400)/1000.;return r;}
 };
 // One perfect contact per physical press. Time is the host game clock, not
 // frame count or wall time. Release/cancel never synthesizes a defense.
@@ -19,6 +21,7 @@ public:
     }
     void end(){held_=false;used_=false;}
     bool held() const{return held_;}
+    double elapsed(double now)const{return held_&&std::isfinite(now)&&now>=start_?now-start_:-1.;}
     SwordDefenseResult classify(double now,double facing,const SwordDefenseRules& r={})const{
         if(!held_||!std::isfinite(now)||now<start_||!std::isfinite(facing)||facing<r.front_dot)
             return SwordDefenseResult::Miss;

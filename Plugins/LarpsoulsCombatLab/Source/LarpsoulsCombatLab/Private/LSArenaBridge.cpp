@@ -115,11 +115,6 @@ ULSImpactCameraModifier* ImpactModifier(APlayerController* PC,bool bCreate)
     if(!Modifier&&bCreate)Modifier=Cast<ULSImpactCameraModifier>(Manager->AddNewCameraModifier(ULSImpactCameraModifier::StaticClass()));
     return Modifier;
 }
-void Hint(const FString& Text,FColor Color=FColor::Silver)
-{
-    if(GEngine)GEngine->AddOnScreenDebugMessage(0x4C530001,1.5f,Color,Text);
-    UE_LOG(LogTemp,Log,TEXT("LSArena: %s"),*Text);
-}
 struct FMouseEdge { ELSChargeButton Button; bool bDown; };
 struct FTrailSample { FVector Base,Tip; float Age; bool bSkill; };
 
@@ -252,6 +247,8 @@ struct FLSArenaRuntime
 {
     TWeakObjectPtr<ULSArenaHud> ArenaHud;
     SwordDefense Defense;
+    SwordDefenseRules DefenseRules;
+    bool bDefenseContact=false;
     double LastPerfect=-100.;
     SprintPreference Sprint;
     LockTracker Lock;
@@ -344,6 +341,7 @@ bool ULSArenaBridge::Attach(APlayerController* PC,ACharacter* C)
     Bind(EKeys::LeftShift,&ULSArenaBridge::EvadeDown,&ULSArenaBridge::EvadeUp);
     Bind(EKeys::LeftControl,&ULSArenaBridge::SprintDown,&ULSArenaBridge::SprintUp);
     Bind(EKeys::Q,&ULSArenaBridge::LockDown,nullptr);
+    Bind(EKeys::Tilde,&ULSArenaBridge::ToggleCombatLog,nullptr);
     FModifyContextOptions Opt;Opt.bIgnoreAllPressedKeysUntilRelease=true;
     Sub->AddMappingContext(Context,100,Opt);
     SetupSword();LoadCombatSFX();
@@ -407,20 +405,39 @@ void ULSArenaBridge::NormalAttack()
 {
     if(State&&CanMobility())StartSlash(false,0.f);
 }
+void ULSArenaBridge::Hint(const FString& Text,FColor Color)
+{
+    if(State)if(auto* Hud=State->ArenaHud.Get())Hud->PushDebug(Text,Color);
+    UE_LOG(LogTemp,Log,TEXT("LSArena: %s"),*Text);
+}
+void ULSArenaBridge::DefenseHint(const FString& Text,FColor Color,bool bSticky)
+{
+    if(State)if(auto* Hud=State->ArenaHud.Get())Hud->PushDebug(Text,Color,bSticky);
+    UE_LOG(LogTemp,Log,TEXT("LSDefense: %s"),*Text);
+}
+void ULSArenaBridge::ToggleCombatLog()
+{
+    if(State&&AliveAndControlled())if(auto* Hud=State->ArenaHud.Get())Hud->ToggleDebug();
+}
 void ULSArenaBridge::BeginDefense()
 {
     if(!State||!Technique||!Sword||!CanMobility()||Technique->IsEvadeBusy()||State->bCharging||State->AttackMontage.IsValid())return;
     auto* Anim=Cast<ULSSwordAnimInstance>(Pawn->GetMesh()->GetAnimInstance());
     if(!Anim||!Anim->HasDefensePose())return;
-    const double Now=GetWorld()->GetTimeSeconds();const SwordDefenseRules Rules;
-    if(!State->Defense.can_begin(Now)||!Technique->TrySpendMobilityStamina(Rules.start_cost))return;
+    const double Now=GetWorld()->GetTimeSeconds();
+    const auto Rules=SwordDefenseRules::with_window_ms(ULSOptionsLibrary::LoadOptions().ParryWindowMS);
+    if(!State->Defense.can_begin(Now)){DefenseHint(TEXT("Parry unavailable: rearm cooldown"),FColor::Yellow);return;}
+    if(!Technique->TrySpendMobilityStamina(Rules.start_cost)){DefenseHint(TEXT("Parry unavailable: low stamina"),FColor::Orange);return;}
+    State->DefenseRules=Rules;State->bDefenseContact=false;
     State->Defense.begin(Now,Rules);
     Anim->SetDefenseVisualState(true,100.f);
-    UE_LOG(LogTemp,Log,TEXT("LSDefense: guard raised, perfect window %.0fms"),Rules.perfect_seconds*1000.);
+    DefenseHint(FString::Printf(TEXT("Guard raised | perfect %.0f ms"),Rules.perfect_seconds*1000.),FColor::Cyan,false);
 }
-void ULSArenaBridge::EndDefense()
+void ULSArenaBridge::EndDefense(bool bReportWhiff)
 {
     if(!State)return;
+    if(bReportWhiff&&State->Defense.held()&&!State->bDefenseContact)
+        DefenseHint(TEXT("Parry whiff: no incoming contact"),FColor::Silver);
     State->Defense.end();
     if(Pawn.IsValid()&&Pawn->GetMesh())
         if(auto* Anim=Cast<ULSSwordAnimInstance>(Pawn->GetMesh()->GetAnimInstance()))Anim->SetDefenseVisualState(false,100.f);
@@ -428,14 +445,20 @@ void ULSArenaBridge::EndDefense()
 float ULSArenaBridge::ResolveIncomingSword(AActor* Attacker,AActor* Defender,const FVector& ContactPoint)
 {
     if(!State||!Technique||Defender!=Pawn.Get()||!Living(Attacker)||Attacker==Defender||
-        Attacker->GetWorld()!=GetWorld()||ContactPoint.ContainsNaN()||!CanMobility()||
-        Technique->IsEvadeBusy()||State->AttackMontage.IsValid()||State->bCharging)return 1.f;
+        Attacker->GetWorld()!=GetWorld()||ContactPoint.ContainsNaN())return 1.f;
+    if(!CanMobility()||Technique->IsEvadeBusy()||State->AttackMontage.IsValid()||State->bCharging)
+    {
+        DefenseHint(TEXT("Incoming hit: defense unavailable"),FColor::Orange);return 1.f;
+    }
     // The enemy has already established LOS and valid contact. This layer only
     // resolves a directional, timed defense against that one incoming attack.
     const FVector Dir=(Attacker->GetActorLocation()-Defender->GetActorLocation()).GetSafeNormal2D();
     const FVector Forward=FRotator(0,Controller->GetControlRotation().Yaw,0).Vector();
-    const double Now=GetWorld()->GetTimeSeconds();const SwordDefenseRules Rules;
+    const double Now=GetWorld()->GetTimeSeconds();
+    const SwordDefenseRules& Rules=State->DefenseRules;
+    const double Elapsed=State->Defense.elapsed(Now)*1000.;
     const auto Outcome=State->Defense.classify(Now,FVector::DotProduct(Forward,Dir),Rules);
+    State->bDefenseContact=true;
     const auto Options=ULSOptionsLibrary::LoadOptions();
     if(Outcome==SwordDefenseResult::Perfect)
     {
@@ -444,17 +467,19 @@ float ULSArenaBridge::ResolveIncomingSword(AActor* Attacker,AActor* Defender,con
         if(CombatSounds.IsValidIndex(16)&&CombatSounds[16])PlayCombatSFX(16,1,Options.SwordImpactVolume);
         else PlayCombatSFX(3,3,Options.SwordImpactVolume);
         if(auto* Impact=ImpactModifier(Controller.Get(),true))Impact->Trigger(Options.ImpactShakeIntensity,.10f,false);
-        Hint(TEXT("PERFECT PARRY"),FColor::Cyan);
+        DefenseHint(FString::Printf(TEXT("PERFECT PARRY | %.0f / %.0f ms"),Elapsed,Rules.perfect_seconds*1000.),FColor::Cyan);
         UE_LOG(LogTemp,Log,TEXT("LSDefense: PERFECT attacker=%s multiplier=0"),*Attacker->GetName());
         return 0.f;
     }
     if(Outcome==SwordDefenseResult::Block)
     {
-        if(!Technique->TrySpendMobilityStamina(Rules.block_cost)){EndDefense();Hint(TEXT("Guard broken"),FColor::Orange);return 1.f;}
+        if(!Technique->TrySpendMobilityStamina(Rules.block_cost)){EndDefense();DefenseHint(TEXT("Guard broken: low stamina"),FColor::Orange);return 1.f;}
         PlayCombatSFX(3,3,Options.SwordImpactVolume*.65f,&ContactPoint);
+        DefenseHint(FString::Printf(TEXT("BLOCK | %.0f ms | 35%% damage"),Elapsed),FColor::Yellow);
         UE_LOG(LogTemp,Log,TEXT("LSDefense: BLOCK attacker=%s multiplier=%.2f"),*Attacker->GetName(),Rules.block_multiplier);
         return Rules.block_multiplier;
     }
+    DefenseHint(State->Defense.held()?TEXT("MISS | attack outside guard cone"):TEXT("HIT | no guard held"),FColor::Orange);
     return 1.f;
 }
 void ULSArenaBridge::ChargeStarted(){if(CanMobility()&&State){State->bCharging=true;BeginChargeSFX();Hint(TEXT("Charging sword skill"),FColor::Cyan);}else if(Technique)Technique->Interrupt();}
@@ -613,7 +638,7 @@ void ULSArenaBridge::Tick(float DeltaTime)
                 if(E.Button==ELSChargeButton::Right)
                 {
                     if(E.bDown&&!PC->IsInputKeyDown(EKeys::LeftMouseButton)&&!PC->IsInputKeyDown(EKeys::E))BeginDefense();
-                    else if(!E.bDown)EndDefense();
+                    else if(!E.bDown)EndDefense(true);
                 }else if(E.bDown)EndDefense();
                 Technique->FeedChargeButton(E.Button,E.bDown,CanMobility());
                 if(E.Button==ELSChargeButton::Left&&!E.bDown&&State->bNormalHeld)

@@ -90,6 +90,13 @@ TSharedRef<SWidget> ULSSettingsMenu::RebuildWidget()
         ChargeControls->AddOption(ChargeName(ELSChargeInputMode::LegacyChord));
         AddRow(WidgetTree,Box,TEXT("Sword skill input"),ChargeControls);
         Add(Box,Label(WidgetTree,TEXT("E: instant LMB attack, hold E to charge. LMB mode: tap to attack, hold to charge. Release to cast at 350ms or more; RMB: timed parry, hold to block. Applies after closing Settings and releasing keys."),13,Muted));
+        Add(Box,Label(WidgetTree,TEXT("EXPERIMENTAL / PARRY"),13,Muted));
+        ParryWindow=Number(WidgetTree,60.f,400.f,10.f);
+        ParrySlider=WidgetTree->ConstructWidget<USlider>();ParrySlider->SetMinValue(60.f);ParrySlider->SetMaxValue(400.f);ParrySlider->SetStepSize(10.f);
+        ParrySlider->SetSliderBarColor(FLinearColor(.16f,.22f,.18f));ParrySlider->SetSliderHandleColor(Accent);
+        AddRow(WidgetTree,Box,TEXT("Perfect parry window (ms)"),ParryWindow);
+        Add(Box,ParrySlider);
+        Add(Box,Label(WidgetTree,TEXT("60 = strict, 220 = default, 400 = forgiving. Applies next guard press. Tilde toggles combat log; F10 opens UE console."),13,Muted));
         Add(Box,Label(WidgetTree,TEXT("EXPERIMENTAL / COMBAT FEEDBACK"),13,Muted));
         ImpactIntensity=Number(WidgetTree,0.f,2.f,.05f);
         ImpactDuration=Number(WidgetTree,60.f,250.f,10.f);
@@ -137,6 +144,8 @@ TSharedRef<SWidget> ULSSettingsMenu::RebuildWidget()
         SwordImpactVolume->OnValueChanged.AddDynamic(this,&ULSSettingsMenu::SwordImpactVolumeChanged);
         SwordChargeVolume->OnValueChanged.AddDynamic(this,&ULSSettingsMenu::SwordChargeVolumeChanged);
         HudLength->OnValueChanged.AddDynamic(this,&ULSSettingsMenu::HudLengthChanged);
+        ParryWindow->OnValueChanged.AddDynamic(this,&ULSSettingsMenu::ParryWindowChanged);
+        ParrySlider->OnValueChanged.AddDynamic(this,&ULSSettingsMenu::ParryWindowChanged);
         Graphics->OnSelectionChanged.AddDynamic(this,&ULSSettingsMenu::GraphicsChanged);
         ChargeControls->OnSelectionChanged.AddDynamic(this,&ULSSettingsMenu::ChargeControlsChanged);
         ResetButton->OnClicked.AddDynamic(this,&ULSSettingsMenu::ResetOptions);
@@ -150,7 +159,7 @@ void ULSSettingsMenu::NativeConstruct()
 }
 void ULSSettingsMenu::Refresh()
 {
-    if(!SensSlider||!SensNumber||!RefDPI||!GameDPI||!Invert||!FOVNumber||!Graphics||!ImpactIntensity||!ImpactDuration||!ImpactSurfaces||!FPPSwordSize||!FPPSwordMotion||!FPPSwordRight||!FPPSwordDown||!SwordSwingVolume||!SwordImpactVolume||!SwordChargeVolume||!ChargeControls||!HudLength)return;
+    if(!SensSlider||!SensNumber||!RefDPI||!GameDPI||!Invert||!FOVNumber||!Graphics||!ImpactIntensity||!ImpactDuration||!ImpactSurfaces||!FPPSwordSize||!FPPSwordMotion||!FPPSwordRight||!FPPSwordDown||!SwordSwingVolume||!SwordImpactVolume||!SwordChargeVolume||!ChargeControls||!HudLength||!ParryWindow||!ParrySlider)return;
     bRefreshing=true;
     SensSlider->SetValue(FMath::Min(10.f,Draft.CS2Sensitivity));SensNumber->SetValue(Draft.CS2Sensitivity);
     RefDPI->SetValue(Draft.ReferenceDPI);GameDPI->SetValue(Draft.ActualDPI);
@@ -160,6 +169,7 @@ void ULSSettingsMenu::Refresh()
     FPPSwordRight->SetValue(Draft.FirstPersonSwordRightCM);FPPSwordDown->SetValue(Draft.FirstPersonSwordDownCM);
     SwordSwingVolume->SetValue(Draft.SwordSwingVolume);SwordImpactVolume->SetValue(Draft.SwordImpactVolume);SwordChargeVolume->SetValue(Draft.SwordChargeVolume);
     HudLength->SetValue(Draft.PlayerHudLength);
+    ParryWindow->SetValue(Draft.ParryWindowMS);ParrySlider->SetValue(Draft.ParryWindowMS);
     Graphics->SetSelectedOption(Draft.GraphicsProfile==ELSGraphicsProfile::Laptop?TEXT("Laptop"):TEXT("Cinematic"));
     ChargeControls->SetSelectedOption(ChargeName(Draft.ChargeInputMode));
     bRefreshing=false;RefreshMatch();
@@ -186,6 +196,7 @@ void ULSSettingsMenu::SwordSwingVolumeChanged(float V){if(!bRefreshing&&FMath::I
 void ULSSettingsMenu::SwordImpactVolumeChanged(float V){if(!bRefreshing&&FMath::IsFinite(V))Draft.SwordImpactVolume=FMath::Clamp(V,0.f,1.5f);}
 void ULSSettingsMenu::SwordChargeVolumeChanged(float V){if(!bRefreshing&&FMath::IsFinite(V))Draft.SwordChargeVolume=FMath::Clamp(V,0.f,1.5f);}
 void ULSSettingsMenu::HudLengthChanged(float V){if(!bRefreshing&&FMath::IsFinite(V))Draft.PlayerHudLength=FMath::Clamp(V,.65f,1.6f);}
+void ULSSettingsMenu::ParryWindowChanged(float V){if(!bRefreshing&&FMath::IsFinite(V)){Draft.ParryWindowMS=FMath::RoundToInt(FMath::Clamp(V,60.f,400.f));bRefreshing=true;ParryWindow->SetValue(Draft.ParryWindowMS);ParrySlider->SetValue(Draft.ParryWindowMS);bRefreshing=false;}}
 void ULSSettingsMenu::GraphicsChanged(FString Item,ESelectInfo::Type SelectionType){(void)SelectionType;if(!bRefreshing)Draft.GraphicsProfile=Item==TEXT("Cinematic")?ELSGraphicsProfile::Cinematic:ELSGraphicsProfile::Laptop;}
 void ULSSettingsMenu::ChargeControlsChanged(FString Item,ESelectInfo::Type SelectionType)
 {

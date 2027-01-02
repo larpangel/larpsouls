@@ -142,6 +142,7 @@ void ULSArenaHud::Sync(TWeakObjectPtr<ULSArenaHud>& SlotRef, APlayerController* 
         W->AddToViewport(-10);
         if (!W->IsInViewport()) return;
         SlotRef = W;
+        W->PushDebug(TEXT("Combat log ready | Tilde: show/hide"),FColor::Silver);
     }
     W->Hp = ls_hud::follow(W->Hp,H,Dt,S->Response);
     W->Sp = ls_hud::follow(W->Sp,P,Dt,S->Response);
@@ -163,6 +164,15 @@ void ULSArenaHud::Sync(TWeakObjectPtr<ULSArenaHud>& SlotRef, APlayerController* 
         if (Value > 0 && ls_hud::relevant(Player->GetDistanceTo(A),S->RangeCm,S->EngageCm,
             A == Target,Now < E.Until)) E.Fill = E.Display;
     }
+}
+
+void ULSArenaHud::PushDebug(const FString& Text,FColor Color,bool bDefense)
+{
+    const float Now=GetWorld()?GetWorld()->GetTimeSeconds():0.f;
+    FDebugLine Line{FString::Printf(TEXT("[%.1f] %s"),Now,*Text),FLinearColor(Color)};
+    if(bDefense)LastDefense={Text,Line.Color};
+    DebugLines.Add(MoveTemp(Line));
+    if(DebugLines.Num()>12)DebugLines.RemoveAt(0,DebugLines.Num()-12);
 }
 
 void ULSArenaHud::PulsePerfectParry(){if(GetWorld())ParryAt=GetWorld()->GetTimeSeconds();}
@@ -344,5 +354,31 @@ int32 ULSArenaHud::NativePaint(const FPaintArgs& Args, const FGeometry& Geometry
             FSlateDrawElement::MakeLines(List,Base+18,Geometry.ToPaintGeometry(),Ray,ESlateDrawEffect::None,Cyan,true,FMath::Max(1.f,2.f*Unit));
         }
     }
-    return Base+18;
+    if(bDebugVisible)
+    {
+        const float FontPx=FMath::Clamp(float(FMath::RoundToInt(21*Unit)),11.f,23.f);
+        const float RowH=FontPx*1.42f, Pad=FMath::Max(5.f,8*Unit);
+        const float PanelTop=Top+38*Scale+Pad*2.f;
+        const float PanelWidth=FMath::Min(float(Size.X)*.57f,820.f*Unit);
+        const int32 Count=FMath::Clamp(FMath::FloorToInt((Size.Y-PanelTop-Pad*2.f)/RowH)-2,0,DebugLines.Num());
+        const float PanelHeight=(Count+2)*RowH+2*Pad;
+        Rect(19,Left,PanelTop,PanelWidth,PanelHeight,FLinearColor(.012f,.019f,.024f,.76f));
+        const FSlateFontInfo Font=FCoreStyle::GetDefaultFontStyle("Regular",FMath::RoundToInt(FontPx));
+        auto DrawLog=[&](const FString& Line,FLinearColor Color,int32 Row)
+        {
+            // Bound to panel width even at the small laptop window size.
+            const int32 MaxChars=FMath::Max(4,FMath::FloorToInt((PanelWidth-2*Pad)/(FontPx*.65f)));
+            const FString Short=Line.Len()>MaxChars?Line.Left(MaxChars-3)+TEXT("..."):Line;
+            FSlateDrawElement::MakeText(List,Base+20,Geometry.ToPaintGeometry(FVector2f(PanelWidth-2*Pad,RowH),
+                FSlateLayoutTransform(FVector2f(Left+Pad,PanelTop+Pad+Row*RowH))),Short,Font,ESlateDrawEffect::None,Color);
+        };
+        DrawLog(TEXT("COMBAT LOG   [~]"),FLinearColor(.66f,.87f,.93f,1.f),0);
+        DrawLog(LastDefense.Text,LastDefense.Color,1);
+        for(int32 I=0;I<Count;++I)
+        {
+            const auto& Line=DebugLines[DebugLines.Num()-Count+I];
+            DrawLog(Line.Text,Line.Color,2+I);
+        }
+    }
+    return Base+20;
 }
