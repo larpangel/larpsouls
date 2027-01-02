@@ -2,15 +2,17 @@
 #include "CoreMinimal.h"
 #include "HAL/IConsoleManager.h"
 #include "larpsouls/clash_timing.hpp"
+#include "larpsouls/animation_timing.hpp"
+#include "LarpsoulsOptions.h"
 // Experimental playtest only. Snapshot the speed when a montage starts;
 // normalized hit windows remain tied to the authored clip phase.
 inline TAutoConsoleVariable<float> GLSNormalSlashSpeed(
-    TEXT("ls.SlashSpeed"), 0.60f,
-    TEXT("Normal player slash and all armed enemy swing play rate. 1 restores original speed; range 0.35-1.5."));
+    TEXT("ls.SlashSpeed"), 0.f,
+    TEXT("0 uses Settings duration; positive overrides. 1 restores original animation rate; 0.35-1.5 range."));
 inline float LSNormalSlashSpeed()
 {
     const float Rate=GLSNormalSlashSpeed.GetValueOnGameThread();
-    return FMath::IsFinite(Rate) ? FMath::Clamp(Rate,0.35f,1.5f) : 1.f;
+    return float(larpsouls::combat::animation::speed(Rate,ULSOptionsLibrary::LoadOptions().ExperimentalSlashSeconds));
 }
 
 inline TAutoConsoleVariable<int32> GLSClashLeadMs(

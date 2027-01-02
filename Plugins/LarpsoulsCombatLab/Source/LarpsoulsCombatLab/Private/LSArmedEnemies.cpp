@@ -12,6 +12,7 @@
 #include "larpsouls/blade_bind.hpp"
 #include "LSGameplayCut.h"
 #include "LSAdaptiveGuard.h"
+#include "LSAnimationTrace.h"
 #include "HAL/IConsoleManager.h"
 #include "larpsouls/arena_boss.hpp"
 #include "LarpsoulsOptions.h"
@@ -55,7 +56,7 @@ struct FLSArmedBot
     uint64 GuardSampleId=0;
     double SteelStop=2.; // normalized cutoff for the current post-actor sample only
     double SteelUntil=0.;
-    double NextForecastAt=0.;
+    double NextForecastAt=0.,LastAnimationTrace=-100.;
     FLSSteelImpact PlayerGuardHit;
     double PlayerGuardAt=-1.;
     double GuardSampleTime=-1.;
@@ -395,6 +396,8 @@ void Sample(FLSArmedBot& B,ACharacter* Player,const FDamageCall& Call,const larp
     const FVector Start=B.LastBody, End=Enemy->GetActorLocation();
     const double Elapsed=Now-B.SampleTime;
     B.LastGrip=Z; B.LastBody=End; B.SampleTime=Now; B.Duel.previous=T;
+    LSTracePose(Enemy,TEXT("enemy_swing"),Graph->SteelClip()?static_cast<const UObject*>(Graph->SteelClip()):Montage,
+        B.Duel.serial,T,Z,Z.TransformPosition(B.ActiveBladeBase),Z.TransformPosition(B.ActiveBladeTip),B.LastAnimationTrace);
     const auto Span=blade::clip(Prev,T,B.Duel.open,B.Duel.close);
     FLSBladeArc Arc(A,Z);
     if(Span&&S->HandSocket==TEXT("hand_r"))
@@ -415,6 +418,7 @@ void Sample(FLSArmedBot& B,ACharacter* Player,const FDamageCall& Call,const larp
             Armed->CommitSteel(Player,Hit,-1.,false);
             Finish(B,R,Now,true);
             if(Reactions)Reactions->BeginParry(Enemy,Now,FMath::Clamp(ULSOptionsLibrary::LoadOptions().ParryStunMS,200,2000));
+            LSTraceEvent(W,TEXT("guard_perfect"),Player,Enemy,Hit.Serial,Hit.EnemyPhase,0.);
             UE_LOG(LogLSArmed,Log,TEXT("adaptive guard: confirmed steel perfect parry"));
             return true;
         }
@@ -422,6 +426,7 @@ void Sample(FLSArmedBot& B,ACharacter* Player,const FDamageCall& Call,const larp
         {
             Armed->CommitSteel(Player,Hit,-1.,true);
             Finish(B,R,Now,false);
+            LSTraceEvent(W,TEXT("guard_late_steel"),Player,Enemy,Hit.Serial,Hit.EnemyPhase,Factor);
             UE_LOG(LogLSArmed,Log,TEXT("adaptive guard: confirmed late steel intercept"));
             return true;
         }
@@ -487,6 +492,7 @@ void Sample(FLSArmedBot& B,ACharacter* Player,const FDamageCall& Call,const larp
                 Call.Amount->SetFloatingPointPropertyValue(Call.Amount->ContainerPtrToValuePtr<void>(Addr),Applied);
                 Player->ProcessEvent(Call.Fn,Addr);
                 Bridge->ShowCutFeedback(true,LSCutLabel(Cut.grade),Scale,Applied,float(Cut.coverage));
+                LSTraceEvent(W,TEXT("enemy_body_damage"),Enemy,Player,Serial,SampleTime,Applied);
             }
             return;
         }
@@ -506,11 +512,13 @@ bool StartStrike(FLSArmedBot& B,ACharacter* Player,const larpsouls::enemy::Rules
     const double Duration=(B.bBoss?Spec.duration:R.duration)/LSNormalSlashSpeed();
     if(!Clip||!(Open>0&&Open<Close&&Close<1))return false;
     auto* M=Graph->PlaySlotAnimationAsDynamicMontage(Clip,ULSSwordAnimInstance::SwordSlot,
-        .04f,.08f,float(Clip->GetPlayLength()/Duration),1,0.f,0.f);
+        .10f,.14f,float(Clip->GetPlayLength()/Duration),1,0.f,0.f);
     if(!M)return false;
     if(!B.Duel.begin(Now,Open,Close)){Graph->Montage_Stop(.04f,M);return false;}
     B.SteelStop=2.;
     Graph->SetSteelSource(Clip);
+    B.LastAnimationTrace=-100.;
+    LSTraceEvent(P->GetWorld(),TEXT("enemy_swing_start"),P,Player,B.Duel.serial,0.,Duration);
     B.ActiveDuration=Duration;B.ActiveCooldown=B.bBoss?Spec.cooldown:R.cooldown;B.ActiveDamageScale=B.bBoss?Spec.damage:1.;
     const auto Options=ULSOptionsLibrary::LoadOptions();
     B.ActiveBladeBase=S->BladeBaseLocal;
@@ -1008,6 +1016,7 @@ bool ULSArmedEnemies::CommitSteel(ACharacter* Player,const FLSSteelImpact& Hit,d
                 B.SteelUntil=Now+Seconds+.16;
                 BladeBind=Match;
                 Bridge->OnBladeBindStarted();
+                LSTraceEvent(GetWorld(),TEXT("bind_start"),Player,P,Hit.Serial,PlayerPhase,Seconds);
                 UE_LOG(LogLSArmed,Log,TEXT("BladeBind start %s seconds=%.2f cadence=%.2f playerPhase=%.3f enemyPhase=%.3f"),
                     *P->GetName(),Seconds,Rate,PlayerPhase,Hit.EnemyPhase);
             }
@@ -1022,6 +1031,7 @@ bool ULSArmedEnemies::CommitSteel(ACharacter* Player,const FLSSteelImpact& Hit,d
     };
     if(!BladeBind||BladeBind->Bot.Pin()!=Bot)
     {Respond(Player,Hit.HandA,Hit.ShiftA,PlayerPhase);Respond(P,Hit.HandB,Hit.ShiftB,Hit.EnemyPhase);}
+    LSTraceEvent(GetWorld(),TEXT("steel_commit"),Player,P,Hit.Serial,PlayerPhase,Hit.Time);
     if(LSArmed::Clashes.GetValueOnGameThread()>=2)
     {
 #if ENABLE_DRAW_DEBUG
@@ -1128,6 +1138,8 @@ void ULSArmedEnemies::FinishBladeBind(bool bCancelled,bool bEscaped)
     if(const auto Bot=Match->Bot.Pin())
     {
         Bot->SteelUntil=Now+(bEscaped?.35:PlayerWon?.75:.16);
+        LSTraceEvent(GetWorld(),bEscaped?TEXT("bind_escape"):bCancelled?TEXT("bind_cancel"):PlayerWon?TEXT("bind_win"):PlayerLost?TEXT("bind_loss"):TEXT("bind_draw"),
+            Player,Bot->Pawn.Get(),Bot->Duel.serial,-1.,Match->Contest.player-Match->Contest.enemy);
         if(PlayerWon)
         {
             Bot->Duel.ready_at=FMath::Max(Bot->Duel.ready_at,Now+.75);
@@ -1151,7 +1163,7 @@ void ULSArmedEnemies::ClearPlayerGuard()
 {
     if(auto* P=GuardTrackPlayer.Get())if(auto* Mesh=P->GetMesh())
         if(auto* G=Cast<ULSSwordAnimInstance>(Mesh->GetAnimInstance()))G->ClearAdaptiveGuardTarget();
-    GuardTrackPlayer.Reset();PreviousGuardAt=-1.;
+    GuardTrackPlayer.Reset();PreviousGuardAt=-1.;LastGuardPoseTrace=LastGuardPlanTrace=-100.;
 }
 
 void ULSArmedEnemies::PreparePlayerGuard(ACharacter* Player,float DeltaSeconds)
@@ -1177,6 +1189,7 @@ void ULSArmedEnemies::PreparePlayerGuard(ACharacter* Player,float DeltaSeconds)
     const double Dt=Now-PreviousGuardAt;
     if(GuardTrackPlayer.Get()!=Player)ClearPlayerGuard();
     GuardTrackPlayer=Player;PreviousPlayerGuardGrip=Current;PreviousGuardAt=Now;
+    LSTracePose(Player,TEXT("player_guard"),nullptr,0,0.,Current,Current.TransformPosition(S->BladeBaseLocal),Current.TransformPosition(S->BladeTipLocal),LastGuardPoseTrace);
 
     // Nearest living, visible, committed attacker in the existing front cone.
     const FVector Forward=FRotator(0,Player->GetControlRotation().Yaw,0).Vector();
@@ -1236,6 +1249,7 @@ void ULSArmedEnemies::PreparePlayerGuard(ACharacter* Player,float DeltaSeconds)
         if(LSArmed::Clear(World,Enemy,Player,Player->GetActorLocation(),Target.GetLocation()))
         {
             Graph->SetAdaptiveGuardTarget(Target,DeltaSeconds);
+            LSTraceGuardPlan(Player,Enemy,Phase,Hand,Target,BestGap,Forecast,B.Duel.serial,LastGuardPlanTrace);
 #if ENABLE_DRAW_DEBUG
             if(LSArmed::Clashes.GetValueOnGameThread()>=3)
                 DrawDebugSphere(World,UE(Pair.b),2.3f,8,FColor::Blue,false,0.f);
@@ -1296,6 +1310,7 @@ void ULSArmedEnemies::PreparePlayerGuard(ACharacter* Player,float DeltaSeconds)
         Hit.Point=Contact;Hit.Normal=UE(H.normal);Hit.ShiftA=Hit.Normal*3.;Hit.ShiftB=-Hit.Normal*6.;Hit.Hold=.06f;
         Hit.AlongA=H.alongA;Hit.AlongB=H.alongB;Hit.Tapered=Profile;Hit.Label=TEXT("player_guard");
         B.PlayerGuardAt=Now-Dt*(1.-At);
+        LSTraceEvent(World,TEXT("guard_measured_contact"),Player,Enemy,Hit.Serial,Hit.EnemyPhase,At);
         UE_LOG(LogLSArmed,Log,TEXT("adaptive guard measured steel %s t=%.3f phase=%.3f tapered=%d"),*Enemy->GetName(),At,Hit.EnemyPhase,int32(Profile));
         break;
     }

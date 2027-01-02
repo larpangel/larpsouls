@@ -25,6 +25,7 @@ bool ULSOptionsLibrary::IsValidOptions(const FLSOptions& O)
         O.FOV>=60.0f && O.FOV<=120.0f &&
         (O.MaxFPS==0||(O.MaxFPS>=20&&O.MaxFPS<=500))&&
         FMath::IsFinite(O.ExperimentalTimeScale)&&O.ExperimentalTimeScale>=.25f&&O.ExperimentalTimeScale<=1.f&&
+        FMath::IsFinite(O.ExperimentalSlashSeconds)&&O.ExperimentalSlashSeconds>=.7f&&O.ExperimentalSlashSeconds<=1.65f&&
         O.HitReactionMS>=60&&O.HitReactionMS<=600&&
         O.DashDistanceCM>=100&&O.DashDistanceCM<=700&&
         O.DashStaminaCost>=0&&O.DashStaminaCost<=40&&
@@ -61,6 +62,8 @@ bool ULSOptionsLibrary::SaveOptions(const FLSOptions& O)
     Store->Options=O;
     Store->SaveConfig();
     ApplyFrameRateLimit(O.MaxFPS);
+    if(auto* Slash=IConsoleManager::Get().FindConsoleVariable(TEXT("ls.SlashSpeed")))
+        Slash->SetWithCurrentPriority(0.f,NAME_None,ECVF_SetByConsole,ECVF_SetByGameSetting);
     return true;
 }
 bool ULSOptionsLibrary::ApplyFrameRateLimit(int32 Limit)

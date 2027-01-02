@@ -1,4 +1,5 @@
 #include "LSSwordAnimInstance.h"
+#include "larpsouls/animation_timing.hpp"
 #include "LSWeaponVisualSettings.h"
 #include "DrawDebugHelpers.h"
 #include "HAL/IConsoleManager.h"
@@ -244,7 +245,7 @@ protected:
         // Copy only POD pose inputs on the game thread. Evaluation can run on workers.
         ContactWeight=0.;
         const bool Assist=A->bAdaptiveGuard&&A->bDefenseVisual&&Grounded&&Dt<=.125f;
-        GuardAssistWeight=FMath::FInterpTo(GuardAssistWeight,Assist?1.f:0.f,FMath::Clamp(Dt,0.f,.1f),14.f);
+        GuardAssistWeight=FMath::Lerp(GuardAssistWeight,Assist?1.f:0.f,float(larpsouls::combat::animation::smooth_alpha(Dt,14.)));
         if(auto* Mesh=A->GetSkelMeshComponent())GuardAssistGoal=A->AdaptiveGuardWorld.GetRelativeTransform(Mesh->GetComponentTransform());
         if(A->SteelAge<A->SteelHold+SteelRelease)
         {
@@ -568,7 +569,7 @@ void ULSSwordAnimInstance::SetAdaptiveGuardTarget(const FTransform& HandWorld,fl
         AdaptiveGuardWorld=Mesh?Mesh->GetSocketTransform(TEXT("hand_r"),RTS_World):HandWorld;
     }
     if(AdaptiveGuardWorld.ContainsNaN())AdaptiveGuardWorld=HandWorld;
-    const double A=FMath::Clamp(double(Dt)*16.,0.,1.);
+    const double A=larpsouls::combat::animation::smooth_alpha(Dt,16.);
     AdaptiveGuardWorld=FTransform(FQuat::Slerp(AdaptiveGuardWorld.GetRotation(),HandWorld.GetRotation(),A).GetNormalized(),
         FMath::Lerp(AdaptiveGuardWorld.GetLocation(),HandWorld.GetLocation(),A),HandWorld.GetScale3D());
     bAdaptiveGuard=true;

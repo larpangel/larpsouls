@@ -4,6 +4,7 @@
 #include "LSBladeArc.h"
 #include "LSGameplayCut.h"
 #include "LSAdaptiveGuard.h"
+#include "LSAnimationTrace.h"
 #include "LSNormalSlashSpeed.h"
 #include "LSSwordAnimInstance.h"
 #include "LSWeaponVisualSettings.h"
@@ -298,6 +299,7 @@ struct FLSArenaRuntime
     EVisibilityBasedAnimTickOption BindOldTick=EVisibilityBasedAnimTickOption::AlwaysTickPoseAndRefreshBones;
     bool bBindOldRate=false;
     uint64 SlashId=0;
+    double LastAnimationTrace=-100.;
     double PreviousNormalized=0.;
     bool bPreviousBladeValid=false;
     TWeakObjectPtr<USkeletalMeshComponent> SwingMesh;
@@ -939,14 +941,15 @@ bool ULSArenaBridge::StartSlash(bool bSkill,float Fraction)
     if(!FMath::IsFinite(Open)||!FMath::IsFinite(Close)||Open<0.||Close>1.||Open>=Close||
        S->BladeBaseLocal.ContainsNaN()||S->BladeTipLocal.ContainsNaN()||S->BladeBaseLocal.Equals(S->BladeTipLocal))return false;
     StopGuard();
-    UAnimMontage* Montage=Anim->PlaySlotAnimationAsDynamicMontage(Sequence,State->bSwordV5?ULSSwordAnimInstance::SwordSlot:S->AnimationSlot,.04f,.08f,Sequence->GetPlayLength()/Duration,1,0.f,0.f);
+    UAnimMontage* Montage=Anim->PlaySlotAnimationAsDynamicMontage(Sequence,State->bSwordV5?ULSSwordAnimInstance::SwordSlot:S->AnimationSlot,bSkill?.04f:.10f,bSkill?.08f:.14f,Sequence->GetPlayLength()/Duration,1,0.f,0.f);
     if(!Montage)return false;
     EndDefense();
     State->bAlternateNext=!bSkill&&bAuthored&&!bAlternate;
     State->LastNormalAttackAt=bSkill?-100.:Now;
     if(auto* Graph=Cast<ULSSwordAnimInstance>(Anim))Graph->SetSteelSource(Sequence);
     State->SteelUntil=0.;
-    ++State->SlashId;
+    ++State->SlashId;State->LastAnimationTrace=-100.;
+    LSTraceEvent(GetWorld(),TEXT("player_swing_start"),Pawn.Get(),nullptr,State->SlashId,0.,Duration);
     State->AttackMontage=Montage;State->bSkillSwing=bSkill;State->SkillFraction=Fraction;
     State->BladeDiag=FBladeDiag{};State->BladeDiag.Mode=BladeDiagMode();
     const FLSOptions Options=ULSOptionsLibrary::LoadOptions();
@@ -1158,6 +1161,10 @@ void ULSArenaBridge::UpdateSlash(float DeltaTime)
     if(Current.ContainsNaN()||CurrentPawn.ContainsNaN()||!FMath::IsFinite(Normalized))
     {if(Diag.Mode)++Diag.InvalidPose;State->bPreviousBladeValid=false;return;}
     if(Diag.Mode){++Diag.Poses;Diag.LastPos=Normalized;}
+    const auto* TraceGraph=Cast<ULSSwordAnimInstance>(Anim);
+    const UObject* TraceClip=TraceGraph&&TraceGraph->SteelClip()?static_cast<const UObject*>(TraceGraph->SteelClip()):Montage;
+    LSTracePose(Pawn.Get(),TEXT("player_swing"),TraceClip,State->SlashId,Normalized,Current,
+        Current.TransformPosition(State->BladeBaseLocal),Current.TransformPosition(State->BladeTipLocal),State->LastAnimationTrace);
 
     const bool HadPrevious=State->bPreviousBladeValid;
     const FTransform Prev=State->PreviousBlade,PrevPawn=State->PreviousPawn;
@@ -1204,6 +1211,7 @@ void ULSArenaBridge::UpdateSlash(float DeltaTime)
         ImpactFeedback(TEXT("steel"),6,Steel.Point);
         UE_LOG(LogTemp,Log,TEXT("LSArena: enemy steel intercepted slash at %.3f (%s)%s"),GuardPosition,Steel.Label,
             GuardPosition<State->ActiveOpen?TEXT(" [windup]"):TEXT(""));
+        LSTraceEvent(GetWorld(),TEXT("player_steel_intercept"),Pawn.Get(),nullptr,State->SlashId,GuardPosition,Steel.Hold);
         StopSlash();
         return true;
     };
@@ -1425,6 +1433,7 @@ void ULSArenaBridge::UpdateSlash(float DeltaTime)
                 if(Diag.Mode)Diag.Note(EBladeDiagReason::Accepted,Hit,SamplePos,Point,FString::Printf(TEXT("dispatchedDamage=%.2f hpBefore=%s hpAfter=%s"),
                     Damage,*BladeHPText(Before),*BladeHPText(BladeHP(T))));
                 if(bGrade)ShowCutFeedback(false,LSCutLabel(Cut.grade),Scale,Damage,float(Cut.coverage));
+                LSTraceEvent(GetWorld(),TEXT("player_body_damage"),Pawn.Get(),T,State->SlashId,SamplePos,Damage);
                 UE_LOG(LogTemp,Log,TEXT("LSArena: blade swept hit %s damage %.1f"),*T->GetName(),Damage);
             }
             else if(State.Get()==Original&&State->AttackMontage.IsValid())Diag.Note(EBladeDiagReason::DispatchRejected,Hit,SamplePos,Point);

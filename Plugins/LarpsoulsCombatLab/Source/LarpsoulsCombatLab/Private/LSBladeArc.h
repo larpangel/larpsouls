@@ -3,6 +3,7 @@
 #include "Animation/AnimSequence.h"
 #include "Animation/Skeleton.h"
 #include "larpsouls/blade_sweep.hpp"
+#include "larpsouls/animation_timing.hpp"
 
 // Interpolate the residual world motion around the authored hand path.
 // Keep measured endpoints exact. Unknown clips and large discrepancies use
@@ -15,8 +16,9 @@ struct FLSBladeArc
 
     void Refine(const UAnimSequence* Clip,const FTransform& Attachment,double From,double To)
     {
-        if(!Clip||!Clip->GetSkeleton()||!(From>=0.&&To<=1.&&To-From>.018&&To-From<=.125)||
-           P[0].ContainsNaN()||P[1].ContainsNaN()||
+        if(!Clip||!Clip->GetSkeleton()||P[0].ContainsNaN()||P[1].ContainsNaN()||
+           !(From>=0.&&To<=1.&&larpsouls::combat::animation::refine_interval(To-From,
+               P[0].GetRotation().AngularDistance(P[1].GetRotation()),FVector::Dist(P[0].GetLocation(),P[1].GetLocation())))||
            !P[0].GetScale3D().Equals(P[1].GetScale3D())||
            FVector::Dist(P[0].GetLocation(),P[1].GetLocation())>200.)return;
         const FName Name=Clip->GetFName();
@@ -24,7 +26,7 @@ struct FLSBladeArc
         const auto& Ref=Clip->GetSkeleton()->GetReferenceSkeleton();
         const int32 Hand=Ref.FindBoneIndex(TEXT("hand_r"));
         if(Hand==INDEX_NONE)return;
-        const int32 Count=To-From>.04?8:4;
+        const int32 Count=To-From>.04||P[0].GetRotation().AngularDistance(P[1].GetRotation())>1.05?8:4;
         FTransform Raw[9];
         for(int32 I=0;I<=Count;++I)
         {

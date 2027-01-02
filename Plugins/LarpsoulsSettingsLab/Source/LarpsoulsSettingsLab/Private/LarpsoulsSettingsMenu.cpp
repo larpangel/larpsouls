@@ -95,8 +95,10 @@ TSharedRef<SWidget> ULSSettingsMenu::RebuildWidget()
         Add(Box,Label(WidgetTree,TEXT("E: instant LMB attack, hold E to charge. LMB mode: tap to attack, hold to charge. Release to cast after minimum charge; RMB: timed parry, hold to block. Applies after closing Settings and releasing keys."),13,Muted));
         Add(Box,Label(WidgetTree,TEXT("EXPERIMENTAL / PLAYTEST SPEED"),13,Muted));
         TimeScale=Number(WidgetTree,.25f,1.f,.05f);
+        SlashSeconds=Number(WidgetTree,.7f,1.65f,.05f);
         AddRow(WidgetTree,Box,TEXT("World time scale (1 = normal)"),TimeScale);
-        Add(Box,Label(WidgetTree,TEXT("Standalone slow motion for reviewing contacts. Applies after saving and closing Settings."),13,Muted));
+        AddRow(WidgetTree,Box,TEXT("Normal slash duration (s)"),SlashSeconds);
+        Add(Box,Label(WidgetTree,TEXT("World slow motion is separate. Slash duration scales normal player and enemy animations; charged player skill unchanged."),13,Muted));
         Add(Box,Label(WidgetTree,TEXT("EXPERIMENTAL / SWORD HITBOX"),13,Muted));
         SwordReach=Number(WidgetTree,.8f,1.6f,.05f);
         SwordRadius=Number(WidgetTree,3.f,15.f,.5f);
@@ -198,6 +200,7 @@ TSharedRef<SWidget> ULSSettingsMenu::RebuildWidget()
         SkillFullCharge->OnValueChanged.AddDynamic(this,&ULSSettingsMenu::SkillFullChargeChanged);
         FPSLimit->OnValueChanged.AddDynamic(this,&ULSSettingsMenu::FPSLimitChanged);
         TimeScale->OnValueChanged.AddDynamic(this,&ULSSettingsMenu::TimeScaleChanged);
+        SlashSeconds->OnValueChanged.AddDynamic(this,&ULSSettingsMenu::SlashSecondsChanged);
         HitReaction->OnValueChanged.AddDynamic(this,&ULSSettingsMenu::HitReactionChanged);
         Knockback->OnValueChanged.AddDynamic(this,&ULSSettingsMenu::KnockbackChanged);
         DashDistance->OnValueChanged.AddDynamic(this,&ULSSettingsMenu::DashDistanceChanged);
@@ -222,7 +225,7 @@ void ULSSettingsMenu::NativeConstruct()
 }
 void ULSSettingsMenu::Refresh()
 {
-    if(!SensSlider||!SensNumber||!RefDPI||!GameDPI||!Invert||!FOVNumber||!Graphics||!ImpactIntensity||!ImpactDuration||!ImpactSurfaces||!FPPSwordSize||!FPPSwordMotion||!FPPSwordRight||!FPPSwordDown||!SwordSwingVolume||!SwordImpactVolume||!SwordChargeVolume||!ChargeControls||!HudLength||!ParryWindow||!ParrySlider||!ParryStun||!ParryFeedback||!SkillMinCharge||!SkillFullCharge||!FPSLimit||!TimeScale||!HitReaction||!SwordReach||!SwordRadius||!HealthRegen||!HealthDelay||!DashDistance||!DashCost||!MovementSpeed||!SprintSpeed||!SprintCost||!Knockback)return;
+    if(!SensSlider||!SensNumber||!RefDPI||!GameDPI||!Invert||!FOVNumber||!Graphics||!ImpactIntensity||!ImpactDuration||!ImpactSurfaces||!FPPSwordSize||!FPPSwordMotion||!FPPSwordRight||!FPPSwordDown||!SwordSwingVolume||!SwordImpactVolume||!SwordChargeVolume||!ChargeControls||!HudLength||!ParryWindow||!ParrySlider||!ParryStun||!ParryFeedback||!SkillMinCharge||!SkillFullCharge||!FPSLimit||!TimeScale||!SlashSeconds||!HitReaction||!SwordReach||!SwordRadius||!HealthRegen||!HealthDelay||!DashDistance||!DashCost||!MovementSpeed||!SprintSpeed||!SprintCost||!Knockback)return;
     bRefreshing=true;
     SensSlider->SetValue(FMath::Min(10.f,Draft.CS2Sensitivity));SensNumber->SetValue(Draft.CS2Sensitivity);
     RefDPI->SetValue(Draft.ReferenceDPI);GameDPI->SetValue(Draft.ActualDPI);
@@ -236,6 +239,7 @@ void ULSSettingsMenu::Refresh()
     ParryStun->SetValue(Draft.ParryStunMS);ParryFeedback->SetValue(Draft.ParryFeedbackIntensity);
     SkillMinCharge->SetValue(Draft.SkillMinimumChargeMS);SkillFullCharge->SetValue(Draft.SkillFullChargeMS);
     TimeScale->SetValue(Draft.ExperimentalTimeScale);
+    SlashSeconds->SetValue(Draft.ExperimentalSlashSeconds);
     FPSLimit->SetValue(Draft.MaxFPS);HitReaction->SetValue(Draft.HitReactionMS);Knockback->SetValue(Draft.EnemyKnockbackCM);
     DashDistance->SetValue(Draft.DashDistanceCM);DashCost->SetValue(Draft.DashStaminaCost);
     MovementSpeed->SetValue(Draft.MovementSpeedMultiplier);SprintSpeed->SetValue(Draft.SprintMultiplier);SprintCost->SetValue(Draft.SprintStaminaPerSecond);
@@ -298,6 +302,8 @@ void ULSSettingsMenu::FPSLimitChanged(float V)
 }
 void ULSSettingsMenu::TimeScaleChanged(float V)
 {if(!bRefreshing&&FMath::IsFinite(V))Draft.ExperimentalTimeScale=FMath::Clamp(V,.25f,1.f);}
+void ULSSettingsMenu::SlashSecondsChanged(float V)
+{if(!bRefreshing&&FMath::IsFinite(V))Draft.ExperimentalSlashSeconds=FMath::Clamp(V,.7f,1.65f);}
 void ULSSettingsMenu::HitReactionChanged(float V)
 {if(!bRefreshing&&FMath::IsFinite(V))Draft.HitReactionMS=FMath::RoundToInt(FMath::Clamp(V,60.f,600.f));}
 void ULSSettingsMenu::SwordReachChanged(float V)

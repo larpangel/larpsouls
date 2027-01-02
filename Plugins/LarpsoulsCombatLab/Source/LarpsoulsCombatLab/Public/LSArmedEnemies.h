@@ -51,6 +51,7 @@ private:
     TWeakObjectPtr<ACharacter> GuardTrackPlayer;
     FTransform PreviousPlayerGuardGrip=FTransform::Identity;
     double PreviousGuardAt=-1.;
+    double LastGuardPoseTrace=-100.,LastGuardPlanTrace=-100.;
     TSharedPtr<FLSHitReactionTracker> HitReactions;
     FDelegateHandle TickHandle;
     double NextScan = 0;
