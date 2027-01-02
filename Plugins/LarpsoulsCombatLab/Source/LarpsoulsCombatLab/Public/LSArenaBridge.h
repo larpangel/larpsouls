@@ -1,6 +1,8 @@
 #pragma once
 #include "CoreMinimal.h"
 #include "Subsystems/WorldSubsystem.h"
+#include "Engine/EngineBaseTypes.h"
+#include "LarpsoulsTechniqueComponent.h"
 #include "LSArenaBridge.generated.h"
 class ACharacter;
 class APlayerController;
@@ -45,6 +47,7 @@ private:
     void UpdateSword(float DeltaTime);
     bool StartSlash(bool bSkill,float Fraction);
     void UpdateSlash(float DeltaTime);
+    void SampleSlashAfterActors(UWorld* World,ELevelTick TickType,float DeltaTime);
     void StopSlash();
     void UpdateGuard();
     void StopGuard();
@@ -54,6 +57,7 @@ private:
     UFUNCTION() void ChargeStarted();
     UFUNCTION() void ChargeCancelled();
     UFUNCTION() void SkillAccepted(float Fraction);
+    UFUNCTION() void TechniqueBoundary(ELSCombatEvent Kind,int64 ActionID);
     TUniquePtr<FLSArenaRuntime,FLSArenaRuntimeDeleter> State;
     TWeakObjectPtr<APlayerController> Controller;
     TWeakObjectPtr<ACharacter> Pawn;
@@ -68,6 +72,7 @@ private:
     UPROPERTY(Transient) TObjectPtr<UPointLightComponent> ChargeLight;
     int32 BladeIndex=INDEX_NONE;
     TArray<uint32> BindingHandles;
+    FDelegateHandle PostActorTickHandle;
 };
 
 
