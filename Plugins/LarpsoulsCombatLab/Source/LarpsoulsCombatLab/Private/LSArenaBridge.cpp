@@ -257,7 +257,8 @@ struct FLSArenaRuntime
     float BaseSpeed=0.f,OurSpeed=0.f,SpendSeconds=0.f;
     double LockRemainder=0.0;
     bool bSprintActive=false,bInputsBlocked=false,bNormalHeld=false;
-    bool bCharging=false,bSkillSwing=false,bSwordV5=false;
+    bool bCharging=false,bSkillSwing=false,bSwordV5=false,bAlternateNext=false;
+    double LastNormalAttackAt=-100.;
     TWeakObjectPtr<UClass> PreviousAnimClass;
     float SkillFraction=0.f;
     double SwingDuration=0.,ActiveOpen=0.,ActiveClose=0.;
@@ -335,6 +336,7 @@ bool ULSArenaBridge::Attach(APlayerController* PC,ACharacter* C)
     Bind(EKeys::RightMouseButton,&ULSArenaBridge::MouseRightDown,&ULSArenaBridge::MouseRightUp,&ULSArenaBridge::CancelChargeGesture);
     SkillKeyAction=Bind(EKeys::E,&ULSArenaBridge::SkillKeyDown,&ULSArenaBridge::SkillKeyUp,&ULSArenaBridge::CancelSkillKeyGesture);
     SkillKeyAction->bConsumeInput=State->ChargeMode==ELSChargeInputMode::DedicatedKey;
+    Bind(EKeys::SpaceBar,&ULSArenaBridge::JumpDown,&ULSArenaBridge::JumpUp);
     Bind(EKeys::LeftShift,&ULSArenaBridge::EvadeDown,&ULSArenaBridge::EvadeUp);
     Bind(EKeys::LeftControl,&ULSArenaBridge::SprintDown,&ULSArenaBridge::SprintUp);
     Bind(EKeys::Q,&ULSArenaBridge::LockDown,nullptr);
@@ -351,7 +353,7 @@ bool ULSArenaBridge::Attach(APlayerController* PC,ACharacter* C)
         else {Mesh->SetAnimInstanceClass(State->PreviousAnimClass.Get());State->PreviousAnimClass.Reset();UE_LOG(LogTemp,Warning,TEXT("LSArena: v5 cutover failed; retaining v4"));}
     }
     PostActorTickHandle=FWorldDelegates::OnWorldPostActorTick.AddUObject(this,&ULSArenaBridge::SampleSlashAfterActors);
-    Hint(TEXT("Combat Lab: Ctrl sprint | Shift evade | Q lock | sword skill controls in Settings"));
+    Hint(TEXT("Combat Lab: Space jump | Ctrl sprint | Shift evade | Q lock | sword skill controls in Settings"));
     return true;
 }
 bool ULSArenaBridge::AliveAndControlled() const
@@ -386,6 +388,13 @@ void ULSArenaBridge::SkillKeyDown(){if(State&&State->ChargeMode==ELSChargeInputM
 void ULSArenaBridge::SkillKeyUp(){if(State&&State->ChargeMode==ELSChargeInputMode::DedicatedKey)State->Mouse.Add({ELSChargeButton::SkillKey,false});}
 void ULSArenaBridge::CancelChargeGesture(){if(State){State->bChargeCancelPending=true;State->Mouse.Reset();}}
 void ULSArenaBridge::CancelSkillKeyGesture(){if(State&&State->ChargeMode==ELSChargeInputMode::DedicatedKey)CancelChargeGesture();}
+void ULSArenaBridge::JumpDown()
+{
+    auto* C=Pawn.Get();
+    if(C&&CanMobility()&&C->GetCharacterMovement()->IsMovingOnGround()&&C->CanJump())
+    {C->Jump();UE_LOG(LogTemp,Log,TEXT("LSArena: jump requested"));}
+}
+void ULSArenaBridge::JumpUp(){if(auto* C=Pawn.Get())C->StopJumping();}
 void ULSArenaBridge::EvadeDown(){if(Technique&&Technique->FeedEvadeEdge(true,MovementAxes(),CanMobility()))Hint(FString::Printf(TEXT("Evade | stamina %.0f"),Technique->GetStaminaPoints()),FColor::Cyan);}
 void ULSArenaBridge::EvadeUp(){if(Technique)Technique->FeedEvadeEdge(false,FVector2D::ZeroVector,false);}
 void ULSArenaBridge::SprintDown(){if(State&&AliveAndControlled())State->Sprint.ctrl_edge(true);}
@@ -476,6 +485,7 @@ void ULSArenaBridge::ClearInputs()
     if(Technique)Technique->ResetAfterInputFlush();
     State->Mouse.Reset();State->bChargeRearm=true;State->bChargeCancelPending=false;State->Sprint.reset_after_input_flush();StopChargeSFX();
     if(auto* Impact=ImpactModifier(Controller.Get(),false))Impact->ResetPulse();
+    JumpUp();State->bAlternateNext=false;State->LastNormalAttackAt=-100.;
     State->bCharging=false;State->BladeDiag.StopReason=TEXT("input_flush");StopSlash();StopGuard();State->TrailSamples.Reset();UpdateTrail(0.f);UpdateSword(0.f);
     State->Lock.clear();State->Target.Reset();
     if(State->bNormalHeld){Call(Pawn.Get(),TEXT("touchcomboattackend"));State->bNormalHeld=false;}
@@ -693,9 +703,15 @@ bool ULSArenaBridge::StartSlash(bool bSkill,float Fraction)
     if(!Mesh||!Mesh->DoesSocketExist(S->HandSocket))return false;
     const bool bMoving=Pawn->GetVelocity().SizeSquared2D()>2500.f||!MovementAxes().IsNearlyZero();
     UAnimSequence* Sequence=bMoving?(bSkill?S->SkillAnimation.LoadSynchronous():S->NormalAnimation.LoadSynchronous()):(bSkill?S->PlantedSkillAnimation.LoadSynchronous():S->PlantedNormalAnimation.LoadSynchronous());
+    bool bAlternate=false;
+    const double Now=GetWorld()->GetTimeSeconds();
     if(State->bSwordV5)
     {
-        if(auto* SwordAnim=Cast<ULSSwordAnimInstance>(Anim))Sequence=SwordAnim->AttackClip(bSkill);
+        if(auto* SwordAnim=Cast<ULSSwordAnimInstance>(Anim))
+        {
+            bAlternate=!bSkill&&SwordAnim->HasAlternateAttack()&&State->bAlternateNext&&Now-State->LastNormalAttackAt<=S->NormalComboResetSeconds;
+            Sequence=SwordAnim->AttackClip(bSkill,bAlternate);
+        }
         else return false;
     }
     if(!Anim||!Sequence||Sequence->IsValidAdditive()==State->bSwordV5||Sequence->GetPlayLength()<=0.f)
@@ -706,13 +722,15 @@ bool ULSArenaBridge::StartSlash(bool bSkill,float Fraction)
     const bool bAuthored=State->bSwordV5&&SwordAnim&&SwordAnim->IsAuthored();
     const float Duration=FMath::Max(.1f,bSkill?(bAuthored?S->AuthoredSkillSeconds:S->SkillSwingSeconds):S->NormalSwingSeconds);
     if(!FMath::IsFinite(Duration)||(bSkill&&!Technique)||!FMath::IsFinite(S->BladeSweepRadius))return false;
-    const double Open=bSkill?Technique->Tuning.WindupMS/(Duration*1000.):(bAuthored?S->AuthoredNormalOpen:S->NormalActiveOpen);
-    const double Close=bSkill?(static_cast<double>(Technique->Tuning.WindupMS)+Technique->Tuning.ActiveMS)/(Duration*1000.):(bAuthored?S->AuthoredNormalClose:S->NormalActiveClose);
+    const double Open=bSkill?Technique->Tuning.WindupMS/(Duration*1000.):(bAuthored?(bAlternate?S->AuthoredAlternateOpen:S->AuthoredNormalOpen):S->NormalActiveOpen);
+    const double Close=bSkill?(static_cast<double>(Technique->Tuning.WindupMS)+Technique->Tuning.ActiveMS)/(Duration*1000.):(bAuthored?(bAlternate?S->AuthoredAlternateClose:S->AuthoredNormalClose):S->NormalActiveClose);
     if(!FMath::IsFinite(Open)||!FMath::IsFinite(Close)||Open<0.||Close>1.||Open>=Close||
        S->BladeBaseLocal.ContainsNaN()||S->BladeTipLocal.ContainsNaN()||S->BladeBaseLocal.Equals(S->BladeTipLocal))return false;
     StopGuard();
     UAnimMontage* Montage=Anim->PlaySlotAnimationAsDynamicMontage(Sequence,State->bSwordV5?ULSSwordAnimInstance::SwordSlot:S->AnimationSlot,.04f,.08f,Sequence->GetPlayLength()/Duration,1,0.f,0.f);
     if(!Montage)return false;
+    State->bAlternateNext=!bSkill&&bAuthored&&!bAlternate;
+    State->LastNormalAttackAt=bSkill?-100.:Now;
     State->AttackMontage=Montage;State->bSkillSwing=bSkill;State->SkillFraction=Fraction;
     State->BladeDiag=FBladeDiag{};State->BladeDiag.Mode=BladeDiagMode();
     const FLSOptions Options=ULSOptionsLibrary::LoadOptions();
@@ -740,7 +758,7 @@ bool ULSArenaBridge::StartSlash(bool bSkill,float Fraction)
     State->PreviousBlade=Sword->GetRelativeTransform()*Mesh->GetSocketTransform(S->HandSocket,RTS_World);
     State->PreviousPawn=Pawn->GetActorTransform();State->PreviousNormalized=0.;
     State->bPreviousBladeValid=!State->PreviousBlade.ContainsNaN()&&!State->PreviousPawn.ContainsNaN();
-    UE_LOG(LogTemp,Log,TEXT("LSArena: weighted slash %s %s"),bSkill?TEXT("skill"):TEXT("normal"),bMoving?TEXT("moving"):TEXT("planted"));
+    UE_LOG(LogTemp,Log,TEXT("LSArena: weighted slash %s %s clip=%s aimPitch=%.1f"),bSkill?TEXT("skill"):TEXT("normal"),bMoving?TEXT("moving"):TEXT("planted"),*Sequence->GetName(),Controller->GetControlRotation().GetNormalized().Pitch);
     return true;
 }
 void ULSArenaBridge::StopSlash()

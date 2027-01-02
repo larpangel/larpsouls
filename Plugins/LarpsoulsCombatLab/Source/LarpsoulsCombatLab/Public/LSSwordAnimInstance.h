@@ -17,7 +17,8 @@ public:
     static const FName SwordSlot;
     bool IsAuthored() const { return Sequences.Num()==13; }
     bool IsReady() const { return IsAuthored()||Sequences.Num()==29; }
-    UAnimSequence* AttackClip(bool bSkill) const;
+    UAnimSequence* AttackClip(bool bSkill,bool bAlternate=false) const;
+    bool HasAlternateAttack() const { return IsAuthored()&&AlternateAttack!=nullptr; }
     void SetCombatVisualState(bool bSprint,bool bCharge,bool bAttack);
     virtual void NativeInitializeAnimation() override;
 protected:
@@ -26,5 +27,7 @@ protected:
 private:
     friend class FLSSwordPoseProxy;
     UPROPERTY(Transient) TArray<TObjectPtr<UAnimSequence>> Sequences;
+    UPROPERTY(Transient) TObjectPtr<UAnimSequence> AlternateAttack;
+    UPROPERTY(Transient) TArray<TObjectPtr<UAnimSequence>> JumpClips;
     bool bSprintVisual=false,bChargeVisual=false,bAttackVisual=false;
 };

@@ -44,6 +44,7 @@ private:
     FVector2D MovementAxes() const;
     void MouseLeftDown(); void MouseLeftUp(); void MouseRightDown(); void MouseRightUp();
     void SkillKeyDown(); void SkillKeyUp(); void CancelChargeGesture(); void CancelSkillKeyGesture();
+    void JumpDown(); void JumpUp();
     void EvadeDown(); void EvadeUp(); void SprintDown(); void SprintUp(); void LockDown();
     void ClearInputs();
     void UpdateSprint(float DeltaTime);

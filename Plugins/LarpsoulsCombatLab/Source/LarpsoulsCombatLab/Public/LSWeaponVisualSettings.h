@@ -60,6 +60,12 @@ public:
     UPROPERTY(Config,EditAnywhere,Category="Authored Sword") bool bPreferAuthoredSword=true;
     UPROPERTY(Config,EditAnywhere,Category="Authored Sword") FString AuthoredIdle=TEXT("GS_Idle");
     UPROPERTY(Config,EditAnywhere,Category="Authored Sword") FString AuthoredNormal=TEXT("GS_Attack_A_Fast");
+    UPROPERTY(Config,EditAnywhere,Category="Authored Sword") FString AuthoredNormalAlternate=TEXT("GS_Attack_B_Fast");
+    UPROPERTY(Config,EditAnywhere,Category="Authored Sword",meta=(ClampMin="0",ClampMax="1")) float AuthoredAlternateOpen=.19f;
+    UPROPERTY(Config,EditAnywhere,Category="Authored Sword",meta=(ClampMin="0",ClampMax="1")) float AuthoredAlternateClose=.32f;
+    UPROPERTY(Config,EditAnywhere,Category="Authored Sword",meta=(ClampMin=".6",ClampMax="3")) float NormalComboResetSeconds=1.5f;
+    UPROPERTY(Config,EditAnywhere,Category="Authored Sword",meta=(ClampMin="0",ClampMax="70")) float AttackAimDownDegrees=55.f;
+    UPROPERTY(Config,EditAnywhere,Category="Authored Sword",meta=(ClampMin="0",ClampMax="70")) float AttackAimUpDegrees=35.f;
     UPROPERTY(Config,EditAnywhere,Category="Authored Sword") FString AuthoredSkill=TEXT("GS_Attack_A_Med");
     UPROPERTY(Config,EditAnywhere,Category="Authored Sword") FString AuthoredCharge=TEXT("GS_Attack_A_Med");
     UPROPERTY(Config,EditAnywhere,Category="Authored Sword",meta=(ClampMin="0",ClampMax="2")) float AuthoredChargeHoldSeconds=.024f;

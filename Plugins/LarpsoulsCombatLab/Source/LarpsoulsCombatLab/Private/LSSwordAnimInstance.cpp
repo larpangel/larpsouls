@@ -41,6 +41,12 @@ bool LoadAuthoredClips(USkeleton* Skeleton,TArray<TObjectPtr<UAnimSequence>>& Ou
     }
     return Out.Num()==13;
 }
+UAnimSequence* LoadOptionalAuthored(USkeleton* Skeleton,const FString& Name)
+{
+    const FString Path=FString::Printf(TEXT("/Game/Larpsouls/Animations/AuthoredLocal/%s.%s"),*Name,*Name);
+    auto* Clip=LoadObject<UAnimSequence>(nullptr,*Path,nullptr,LOAD_NoWarn|LOAD_Quiet);
+    return Clip&&Clip->GetSkeleton()==Skeleton&&!Clip->IsValidAdditive()&&!Clip->HasRootMotion()&&Clip->GetPlayLength()>0.f?Clip:nullptr;
+}
 bool LoadSwordClips(USkeletalMeshComponent* M,TArray<TObjectPtr<UAnimSequence>>& Out)
 {
     Out.Reset();
@@ -95,6 +101,23 @@ void UpperOverlay(FPoseContext& Base,const FPoseContext& Upper,float Alpha)
         if(P==Spine){FTransform V;V.Blend(Base.Pose[Bone],Upper.Pose[Bone],Alpha);Base.Pose[Bone]=V;}
     }
 }
+// Pitch the actual animated spine branch about the character's lateral axis.
+// This drives the hand socket, sword mesh and sampled collision together.
+void AimAttack(FPoseContext& Pose,const FVector& Axis,double Pitch)
+{
+    if(FMath::Abs(Pitch)<.01||Axis.IsNearlyZero())return;
+    const auto& Bones=Pose.Pose.GetBoneContainer();
+    const int32 SpineMesh=Bones.GetPoseBoneIndexForBoneName(TEXT("spine_01"));
+    if(SpineMesh==INDEX_NONE)return;
+    const FCompactPoseBoneIndex Spine=Bones.MakeCompactPoseIndex(FMeshPoseBoneIndex(SpineMesh));
+    if(Spine.GetInt()==INDEX_NONE)return;
+    const auto Parent=Pose.Pose.GetParentBoneIndex(Spine);
+    if(Parent.GetInt()==INDEX_NONE)return;
+    FCSPose<FCompactPose> CS;CS.InitPose(Pose.Pose);
+    const FQuat ParentRotation=CS.GetComponentSpaceTransform(Parent).GetRotation();
+    const FQuat Adjust(Axis.GetSafeNormal(),FMath::DegreesToRadians(-Pitch));
+    Pose.Pose[Spine].SetRotation((ParentRotation.Inverse()*Adjust*CS.GetComponentSpaceTransform(Spine).GetRotation()).GetNormalized());
+}
 }
 
 class FLSSwordPoseProxy final : public FAnimInstanceProxy
@@ -113,13 +136,19 @@ protected:
         FAnimInstanceProxy::PreUpdate(I,Dt);
         auto* A=CastChecked<ULSSwordAnimInstance>(I);
         Clips.Reset();for(const auto& Clip:A->Sequences)Clips.Add(Clip.Get());
+        AirClips.Reset();for(const auto& Clip:A->JumpClips)AirClips.Add(Clip.Get());
+        AimPitch=0.;AimAxis=FVector::ZeroVector;
         if(auto* P=Cast<ACharacter>(A->TryGetPawnOwner()))
         {
             const auto V=P->GetVelocity();
             Forward=FVector::DotProduct(V,P->GetActorForwardVector());
             Right=FVector::DotProduct(V,P->GetActorRightVector());
             Grounded=P->GetCharacterMovement()&&P->GetCharacterMovement()->IsMovingOnGround();
-        }else{Forward=Right=0.;Grounded=false;}
+            Falling=P->GetCharacterMovement()&&P->GetCharacterMovement()->IsFalling();VerticalSpeed=V.Z;
+            const auto* Config=GetDefault<ULSWeaponVisualSettings>();
+            AimPitch=FMath::Clamp(P->GetControlRotation().GetNormalized().Pitch,-static_cast<double>(Config->AttackAimDownDegrees),static_cast<double>(Config->AttackAimUpDegrees));
+            if(auto* Mesh=A->GetSkelMeshComponent())AimAxis=Mesh->GetComponentTransform().InverseTransformVectorNoScale(P->GetActorRightVector()).GetSafeNormal();
+        }else{Forward=Right=VerticalSpeed=0.;Grounded=false;Falling=false;}
         const bool NewAuthored=A->IsAuthored();
         if(NewAuthored!=Authored)
         {
@@ -177,6 +206,10 @@ protected:
             ReleaseTime+=Step;
             if(!Attacking||ReleaseTime>.04)ChargeWeight=FMath::FInterpConstantTo(ChargeWeight,0.f,Step,12.5f);
         }
+        if(Falling){AirTime=WasFalling?AirTime+Step:0.;LandTime=100.;}
+        else if(WasFalling){LandTime=0.;AirTime=0.;}
+        else LandTime+=Step;
+        WasFalling=Falling;
         WasCharging=Charging;
         GetSlotWeight(ULSSwordAnimInstance::SwordSlot,ActionWeight,ActionSource,ActionTotal);
         UpdateSlotNodeWeight(ULSSwordAnimInstance::SwordSlot,ActionWeight,1.f);
@@ -199,6 +232,22 @@ protected:
             Sum+=W;
         }
         if(Sum<=0.f)Extract(Clips[Idle],IdleTime,Output);
+        if(Authored&&AirClips.Num()==4)
+        {
+            if(Falling)
+            {
+                // Actual movement drives the airborne phase; never apply root motion.
+                const double StartLength=AirClips[0]->GetPlayLength();
+                const int32 Index=AirTime<StartLength&&VerticalSpeed>0.?0:(VerticalSpeed>0.?1:2);
+                const double Time=Index==0?AirTime:(Index==1?0.:FMath::Min(AirTime,static_cast<double>(AirClips[2]->GetPlayLength())));
+                Extract(AirClips[Index],Time,Output);
+            }
+            else if(LandTime<.18)
+            {
+                FPoseContext Land(Output);Extract(AirClips[3],LandTime,Land);
+                FAnimationPoseData A(Output),B(Land);FAnimationRuntime::BlendTwoPosesTogetherInPlace(A,B,FMath::Clamp(static_cast<float>(LandTime/.18),0.f,1.f));
+            }
+        }
         if(ChargeWeight>KINDA_SMALL_NUMBER)
         {
             FPoseContext Load(Output);const double DrawLength=Clips[Draw]->GetPlayLength();
@@ -211,7 +260,8 @@ protected:
             FPoseContext Upper(Output);FAnimationPoseData A(Output),B(Upper);
             SlotEvaluatePose(ULSSwordAnimInstance::SwordSlot,A,ActionSource,B,ActionWeight,ActionTotal);
             // Authored attacks use the actual full body when planted, retain the gait when moving.
-            if(Authored&&!Moving)Output=Upper;else UpperOverlay(Output,Upper,1.f);
+            if(Authored&&!Moving&&!Falling)Output=Upper;else UpperOverlay(Output,Upper,1.f);
+            if(Authored&&Attacking)AimAttack(Output,AimAxis,AimPitch*FMath::Clamp(ActionWeight,0.f,1.f));
         }
         // Existing full-body reactions retain priority over sword upper-body motion.
         if(ReactionWeight>KINDA_SMALL_NUMBER)
@@ -222,7 +272,10 @@ protected:
         Output.Pose.NormalizeRotations();return true;
     }
 private:
-    TArray<UAnimSequence*> Clips;
+    TArray<UAnimSequence*> Clips,AirClips;
+    double AimPitch=0.,VerticalSpeed=0.,AirTime=0.,LandTime=100.;
+    FVector AimAxis=FVector::ZeroVector;
+    bool Falling=false,WasFalling=false;
     TArray<float> Weights;
     double Forward=0.,Right=0.,Phase=0.,IdleTime=0.,Cadence=1.,ChargeTime=0.,ReleaseTime=0.;
     float SprintBlend=0.,ChargeWeight=0.;
@@ -240,13 +293,25 @@ void ULSSwordAnimInstance::NativeInitializeAnimation()
     if(LoadSwordClips(GetSkelMeshComponent(),Sequences))
     {
         auto* Skeleton=Sequences[0]->GetSkeleton();
+        AlternateAttack=nullptr;JumpClips.Reset();
+        if(IsAuthored())
+        {
+            AlternateAttack=LoadOptionalAuthored(Skeleton,GetDefault<ULSWeaponVisualSettings>()->AuthoredNormalAlternate);
+            for(auto* Name:{TEXT("GS_Jump_Start"),TEXT("GS_Jump_Apex"),TEXT("GS_Jump_Fall"),TEXT("GS_Jump_Land")})
+            {
+                auto* Clip=LoadOptionalAuthored(Skeleton,Name);
+                if(!Clip){JumpClips.Reset();break;}
+                JumpClips.Add(Clip);
+            }
+            UE_LOG(LogTemp,Log,TEXT("LSArena: authored alternate=%s jump clips=%d"),AlternateAttack?TEXT("yes"):TEXT("no"),JumpClips.Num());
+        }
         Skeleton->RegisterSlotNode(SwordSlot);
         Skeleton->SetSlotGroupName(SwordSlot,TEXT("SwordActions"));
         UE_LOG(LogTemp,Log,TEXT("LSArena: %s sword graph ready (%d clips)"),IsAuthored()?TEXT("authored"):TEXT("v5 fallback"),Sequences.Num());
     }
 }
-UAnimSequence* ULSSwordAnimInstance::AttackClip(bool bSkill) const
-{return IsReady()?Sequences[bSkill?Skill:Slash].Get():nullptr;}
+UAnimSequence* ULSSwordAnimInstance::AttackClip(bool bSkill,bool bAlternate) const
+{return IsReady()?(!bSkill&&bAlternate&&HasAlternateAttack()?AlternateAttack.Get():Sequences[bSkill?Skill:Slash].Get()):nullptr;}
 void ULSSwordAnimInstance::SetCombatVisualState(bool S,bool C,bool A){bSprintVisual=S;bChargeVisual=C;bAttackVisual=A;}
 FAnimInstanceProxy* ULSSwordAnimInstance::CreateAnimInstanceProxy(){return new FLSSwordPoseProxy(this);}
 void ULSSwordAnimInstance::DestroyAnimInstanceProxy(FAnimInstanceProxy* P){delete P;}
