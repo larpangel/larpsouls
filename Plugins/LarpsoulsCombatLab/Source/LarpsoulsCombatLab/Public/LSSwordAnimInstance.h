@@ -6,6 +6,7 @@
 class UAnimSequence;
 class USkeletalMeshComponent;
 class FLSSwordPoseProxy;
+struct FLSGuardPoseCandidate { FTransform Hand=FTransform::Identity; FVector EnemyBase=FVector::ZeroVector,EnemyTip=FVector::ZeroVector; };
 
 // Native, original sword locomotion graph; no dependency on the template boxing graph.
 UCLASS(Transient)
@@ -30,6 +31,7 @@ public:
     bool HoldsGuardContactPose() const { return SteelPhase<0.&&SteelAge<SteelHold+.16f; }
     void SetSteelBindOffset(const FVector& Offset);
     bool GetGuardReferenceHand(FTransform& OutWorld) const;
+    void SetGuardPoseCandidates(const TArray<FLSGuardPoseCandidate>& Candidates,const FTransform& Attachment);
     void SetAdaptiveGuardTarget(const FTransform& HandWorld,float Dt);
     bool CanPlanClashBias() const;
     void SetClashBias(const FVector& WorldOffset,double ETA);
@@ -54,7 +56,9 @@ private:
     FTransform SteelWorld=FTransform::Identity,SteelGrip=FTransform::Identity;
     FVector SteelOut=FVector::ZeroVector,SteelBindOffset=FVector::ZeroVector;
     bool bSteelBind=false,bAdaptiveGuard=false;
-    FTransform AdaptiveGuardLocal=FTransform::Identity;
+    FTransform AdaptiveGuardLocal=FTransform::Identity,GuardCandidateAttachment=FTransform::Identity;
+    TArray<FLSGuardPoseCandidate> GuardCandidates;
+    uint32 GuardCandidateRevision=0;
     FVector ClashBiasLocal=FVector::ZeroVector;
     double ClashBiasAge=100.,ClashBiasETA=0.;
     bool bClashBiasPlanned=false;

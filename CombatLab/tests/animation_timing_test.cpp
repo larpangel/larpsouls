@@ -33,5 +33,18 @@ int main(){
             if(trace_due(1,now,last)){assert(now-prev>=1./30.-1e-8);prev=last=now;++poses;}++trace;}
         assert(poses<=1+int(std::ceil(10.*scale*30.)));
     }
+    int retime=0;
+    for(int i=0;i<100000;++i){
+        const PhaseClock c{.15+.12*q(rng),.31+.10*q(rng)};
+        if(!c.valid())continue;
+        const double p=q(rng),t=q(rng);
+        assert(std::abs(c.phase(c.time(p))-p)<1e-11);
+        assert(std::abs(c.time(c.phase(t))-t)<1e-11);
+        assert(std::abs(c.time(c.close)-c.time(c.open)-.42)<1e-12);
+        const double h=c.horizon(p,1.2,1.,.35);
+        assert(h>=0.&&c.advance(p,h,1.2)<=std::min(1.,p+.249)+1e-10);
+        ++retime;
+    }
+    std::printf("phase clock checks=%d\n",retime);
     std::printf("%d durations, %d interpolation partitions, %d refinement gates, %d trace cadence checks passed\n",timing,smoothing,refine,trace);
 }

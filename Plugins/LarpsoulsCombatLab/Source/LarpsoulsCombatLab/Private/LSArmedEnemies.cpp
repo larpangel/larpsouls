@@ -64,11 +64,14 @@ struct FLSArmedBot
     FLSSteelImpact PlayerGuardHit;
     double PlayerGuardAt=-1.;
     double GuardSampleTime=-1.;
+    uint64 ReflexPlanSwing=0;
+    FTransform ReflexPlanLocal=FTransform::Identity;
     FTransform GuardGrip=FTransform::Identity;
     TWeakObjectPtr<ACharacter> GuardTarget;
     larpsouls::enemy::boss::Cycle BossCycle;
     bool bBoss=false,bBossGlow=false;
     double ChargeUntil=-1.,ActiveDuration=1.12,ActiveCooldown=.26,ActiveDamageScale=1.;
+    bool bRetimeNormal=false;
     FVector ActiveBladeBase=FVector(0,0,13),ActiveBladeTip=FVector(0,0,90);
     double ActiveContactLimit=215.;float ActiveSweepRadius=5.f;
     TWeakObjectPtr<UMaterialInterface> OriginalBlade;
@@ -380,6 +383,55 @@ FTransform Grip(const FLSArmedBot& B,const ULSWeaponVisualSettings* S)
     return B.Sword->GetRelativeTransform()*B.Pawn->GetMesh()->GetSocketTransform(S->HandSocket,RTS_World);
 }
 
+// Search authored virtual guard alternatives in component space. The animation
+// worker scores the actual solved mannequin pose before it commits a candidate.
+bool BuildGuardSearch(ACharacter* Defender,ULSSwordAnimInstance* Graph,const FTransform& Attachment,
+    const FLSBladeArc& Future,double FirstFraction,const ULSWeaponVisualSettings* S,
+    TArray<FLSGuardPoseCandidate>& Plans,FTransform& Fallback)
+{
+    namespace c=larpsouls::contact;
+    namespace ag=larpsouls::combat::adaptive_guard;
+    if(!Defender||!Defender->GetMesh()||!Graph)return false;
+    const auto* Mesh=Defender->GetMesh();const FTransform Space=Mesh->GetComponentTransform();
+    FTransform Hand=Mesh->GetSocketTransform(S->HandSocket,RTS_World);
+    const FTransform Original=Hand;
+    if(Graph->GetGuardReferenceHand(Hand)&&FVector::Dist(Hand.GetLocation(),Original.GetLocation())>45.)Hand=Original;
+    const FTransform Grip=Attachment*Hand;
+    const FVector A=Grip.TransformPosition(S->BladeBaseLocal),Z=Grip.TransformPosition(S->BladeTipLocal);
+    const auto V=[](const FVector& P){return c::V{P.X,P.Y,P.Z};};
+    const auto UE=[](c::V P){return FVector(P.x,P.y,P.z);};
+    double Best=1.e20;
+    for(int32 I=0;I<=6;++I)
+    {
+        const auto E=Future.At(FMath::Lerp(FMath::Clamp(FirstFraction,0.,1.),1.,double(I)/6));
+        const FVector EA=E.TransformPosition(S->BladeBaseLocal),EZ=E.TransformPosition(S->BladeTipLocal);
+        const auto Near=c::segments(V(A),V(Z),V(EA),V(EZ));
+        const FVector Axis=(EZ-EA).GetSafeNormal(),Dir=(Z-A).GetSafeNormal();
+        if(Axis.IsNearlyZero()||Dir.IsNearlyZero())continue;
+        const FVector Desired=(Dir-Axis*FVector::DotProduct(Dir,Axis)).GetSafeNormal();
+        FQuat Rotate=Desired.IsNearlyZero()?FQuat::Identity:FQuat::FindBetweenNormals(Dir,Desired);
+        const double Angle=Rotate.AngularDistance(FQuat::Identity);
+        if(Angle>FMath::DegreesToRadians(70.))Rotate=FQuat::Slerp(FQuat::Identity,Rotate,FMath::DegreesToRadians(70.)/Angle);
+        for(double Mix:{0.,.5,1.})
+        {
+            const FQuat Turn=FQuat::Slerp(FQuat::Identity,Rotate,Mix).GetNormalized();
+            for(double Station:{Near.u,.5})
+            {
+                const FVector Point=FMath::Lerp(A,Z,Station);
+                const FVector Shift=UE(ag::limited_offset(V(UE(Near.b)-Hand.GetLocation()-Turn.RotateVector(Point-Hand.GetLocation())),55.));
+                FTransform Goal((Turn*Hand.GetRotation()).GetNormalized(),Hand.GetLocation()+Shift,Hand.GetScale3D());
+                if(Goal.ContainsNaN())continue;
+                const auto CG=Attachment*Goal;
+                const auto Pair=c::segments(V(CG.TransformPosition(S->BladeBaseLocal)),V(CG.TransformPosition(S->BladeTipLocal)),V(EA),V(EZ));
+                const double Gap=(Pair.a-Pair.b).length();
+                Plans.Add({Goal.GetRelativeTransform(Space),Space.InverseTransformPosition(EA),Space.InverseTransformPosition(EZ)});
+                if(Gap<Best){Best=Gap;Fallback=Goal;}
+            }
+        }
+    }
+    return !Plans.IsEmpty()&&Best<85.;
+}
+
 void Sample(FLSArmedBot& B,ACharacter* Player,const FDamageCall& Call,const larpsouls::enemy::Rules& R,
             const ULSWeaponVisualSettings* S,double Now,float Damage,FLSHitReactionTracker* Reactions)
 {
@@ -395,6 +447,7 @@ void Sample(FLSArmedBot& B,ACharacter* Player,const FDamageCall& Call,const larp
     }
     const double T=Graph->Montage_GetPosition(Montage)/Montage->GetPlayLength();
     const double Prev=B.Duel.previous;
+    if(FMath::IsFinite(T)&&B.ActiveDuration>0.)Graph->Montage_SetPlayRate(Montage,float(Montage->GetPlayLength()/B.ActiveDuration*LSPhaseClock(B.bRetimeNormal,B.Duel.open,B.Duel.close).rate(T)));
     if (!FMath::IsFinite(T) || T<Prev || T>1) { Finish(B,R,Now,false); return; }
     const FTransform A=B.LastGrip, Z=Grip(B,S);
     const FVector Start=B.LastBody, End=Enemy->GetActorLocation();
@@ -527,14 +580,14 @@ bool StartStrike(FLSArmedBot& B,ACharacter* Player,const larpsouls::enemy::Rules
     const double Duration=larpsouls::combat::adaptive_guard::enemy_clip_base(Medium)/LSNormalSlashSpeed();
     if(!Clip||!(Open>0&&Open<Close&&Close<1))return false;
     auto* M=Graph->PlaySlotAnimationAsDynamicMontage(Clip,ULSSwordAnimInstance::SwordSlot,
-        .10f,.14f,float(Clip->GetPlayLength()/Duration),1,0.f,0.f);
+        .10f,.14f,float(Clip->GetPlayLength()/Duration*LSPhaseClock(!Medium,Open,Close).rate(0.)),1,0.f,0.f);
     if(!M)return false;
     if(!B.Duel.begin(Now,Open,Close)){Graph->Montage_Stop(.04f,M);return false;}
     B.SteelStop=2.;
     Graph->SetSteelSource(Clip);
     B.LastAnimationTrace=-100.;
     LSTraceEvent(P->GetWorld(),TEXT("enemy_swing_start"),P,Player,B.Duel.serial,0.,Duration);
-    B.ActiveDuration=Duration;B.ActiveCooldown=B.bBoss?Spec.cooldown:R.cooldown;B.ActiveDamageScale=B.bBoss?Spec.damage:1.;
+    B.bRetimeNormal=!Medium;B.ActiveDuration=Duration;B.ActiveCooldown=B.bBoss?Spec.cooldown:R.cooldown;B.ActiveDamageScale=B.bBoss?Spec.damage:1.;
     const auto Options=ULSOptionsLibrary::LoadOptions();
     B.ActiveBladeBase=S->BladeBaseLocal;
     B.ActiveBladeTip=blade::extended_tip(S->BladeBaseLocal,S->BladeTipLocal,Options.SwordReachMultiplier);
@@ -628,6 +681,7 @@ void Think(FLSArmedBot& B,ACharacter* Player,const FDamageCall& Call,const larps
         FVector::DotProduct(P->GetActorForwardVector(),Direction),
         FVector::DotProduct(Player->GetActorForwardVector(),-Direction),FMath::Clamp(Delay,0,500)/1000.);
     Graph->SetDefenseVisualState(B.Reflex.raised(Now),100.f);
+    if(!Defending){Graph->ClearAdaptiveGuardTarget();B.ReflexPlanSwing=0;}
     if(Defending)
     {
         AI->StopMovement();B.PathAt=0;
@@ -855,19 +909,23 @@ void ULSArmedEnemies::FindSteel(ACharacter* Player,uint64 Swing,const FLSBladeAr
                FVector::DistSquared(P->GetActorLocation(),Player->GetActorLocation())<FMath::Square(350.))
             {
                 B.NextForecastAt=Now+.08;
-                const double Horizon=FMath::Min3(FMath::Clamp(GLSClashForecastMs.GetValueOnGameThread(),100,350)/1000.,(1.-PlayerPhase)*PlayerDuration,(1.-T)*B.ActiveDuration);
+                auto* GraphA=Cast<ULSSwordAnimInstance>(Player->GetMesh()->GetAnimInstance());
+                const bool NormalA=GraphA&&GraphA->SteelClip()&&(GraphA->SteelClip()->GetFName()==TEXT("GS_Attack_A_Fast")||GraphA->SteelClip()->GetFName()==TEXT("GS_Attack_B_Fast"));
+                const auto ClockA=LSPhaseClock(NormalA,PlayerOpen,PlayerClose),ClockB=LSPhaseClock(B.bRetimeNormal,B.Duel.open,B.Duel.close);
+                const double Horizon=FMath::Min(ClockA.horizon(PlayerPhase,PlayerDuration,1.,FMath::Clamp(GLSClashForecastMs.GetValueOnGameThread(),100,350)/1000.),
+                    ClockB.horizon(T,B.ActiveDuration,1.,.35));
+                const double EndA=ClockA.advance(PlayerPhase,Horizon,PlayerDuration),EndB=ClockB.advance(T,Horizon,B.ActiveDuration);
                 if(Horizon>.01)
                 {
-                    const auto PA=LSArmed::blade::clip(PlayerPhase,PlayerPhase+Horizon/PlayerDuration,LSClashOpen(PlayerOpen,PlayerDuration),PlayerClose);
-                    const auto PB=LSArmed::blade::clip(T,T+Horizon/B.ActiveDuration,LSClashOpen(B.Duel.open,B.ActiveDuration),B.Duel.close);
-                    auto* GraphA=Cast<ULSSwordAnimInstance>(Player->GetMesh()->GetAnimInstance());
+                    const auto PA=LSArmed::blade::clip(ClockA.time(PlayerPhase),ClockA.time(EndA),ClockA.time(LSClashOpen(PlayerOpen,PlayerDuration)),ClockA.time(PlayerClose));
+                    const auto PB=LSArmed::blade::clip(ClockB.time(T),ClockB.time(EndB),ClockB.time(LSClashOpen(B.Duel.open,B.ActiveDuration)),ClockB.time(B.Duel.close));
                     if(PA&&PB&&GraphA)
                     {
                         const double L=FMath::Max(PA->begin,PB->begin),R=FMath::Min(PA->end,PB->end);
                         FLSBladeArc FutureA(Arc.At(1.),Arc.At(1.)),FutureB(B.GuardGrip,B.GuardGrip);
                         const FTransform PlayerAttach=Arc.At(1.).GetRelativeTransform(Player->GetMesh()->GetSocketTransform(S->HandSocket,RTS_World));
-                        if(L<R&&FutureA.Forecast(GraphA->SteelClip(),PlayerAttach,PlayerPhase,PlayerPhase+Horizon/PlayerDuration,Player->GetVelocity()*Horizon)&&
-                           FutureB.Forecast(B.Graph->SteelClip(),B.Sword->GetRelativeTransform(),T,T+Horizon/B.ActiveDuration,P->GetVelocity()*Horizon))
+                        if(L<R&&FutureA.Forecast(GraphA->SteelClip(),PlayerAttach,PlayerPhase,EndA,Player->GetVelocity()*Horizon,ClockA)&&
+                           FutureB.Forecast(B.Graph->SteelClip(),B.Sword->GetRelativeTransform(),T,EndB,P->GetVelocity()*Horizon,ClockB))
                         {
                             if(GLSClashChoreo.GetValueOnGameThread()!=0&&GraphA->CanPlanClashBias()&&B.Graph->CanPlanClashBias()&&
                                LSArmed::Clear(GetWorld(),P,Player,Player->GetActorLocation(),P->GetActorLocation()))
@@ -923,6 +981,31 @@ void ULSArmedEnemies::FindSteel(ACharacter* Player,uint64 Swing,const FLSBladeAr
         }
         else
         {
+            if(B.Reflex.pending&&B.Reflex.seen==Swing&&PlayerDuration>0.&&PlayerPhase>=0.&&PlayerPhase<1.&&B.Graph->HasDefensePose())
+            {
+                auto* GraphA=Cast<ULSSwordAnimInstance>(Player->GetMesh()->GetAnimInstance());
+                const bool NormalA=GraphA&&GraphA->SteelClip()&&(GraphA->SteelClip()->GetFName()==TEXT("GS_Attack_A_Fast")||GraphA->SteelClip()->GetFName()==TEXT("GS_Attack_B_Fast"));
+                const auto Clock=LSPhaseClock(NormalA,PlayerOpen,PlayerClose);
+                if(B.ReflexPlanSwing!=Swing&&GraphA)
+                {
+                    const double Horizon=Clock.horizon(PlayerPhase,PlayerDuration,PlayerClose,.45);
+                    const double End=Clock.advance(PlayerPhase,Horizon,PlayerDuration);
+                    FLSBladeArc Future(Arc.At(1.),Arc.At(1.));
+                    const FTransform Attach=Arc.At(1.).GetRelativeTransform(Player->GetMesh()->GetSocketTransform(S->HandSocket,RTS_World));
+                    if(Horizon>.01&&End>=PlayerOpen-.025&&Future.Forecast(GraphA->SteelClip(),Attach,PlayerPhase,End,Player->GetVelocity()*Horizon,Clock))
+                    {
+                        TArray<FLSGuardPoseCandidate> Plans;FTransform Target;
+                        const double First=FMath::Clamp((Clock.time(FMath::Max(PlayerPhase,PlayerOpen-.025))-Clock.time(PlayerPhase))*PlayerDuration/Horizon,0.,1.);
+                        if(LSArmed::BuildGuardSearch(P,B.Graph.Get(),B.Sword->GetRelativeTransform(),Future,First,S,Plans,Target))
+                        {
+                            B.ReflexPlanSwing=Swing;B.ReflexPlanLocal=Target.GetRelativeTransform(P->GetMesh()->GetComponentTransform());
+                            B.Graph->SetGuardPoseCandidates(Plans,B.Sword->GetRelativeTransform());
+                            UE_LOG(LogLSArmed,Log,TEXT("enemy guard pose search planned %d candidates"),Plans.Num());
+                        }
+                    }
+                }
+                if(B.ReflexPlanSwing==Swing)B.Graph->SetAdaptiveGuardTarget(B.ReflexPlanLocal*P->GetMesh()->GetComponentTransform(),float(Dt));
+            }
             Lo=FMath::Max(Lo,GuardFrom);Hi=FMath::Min(Hi,GuardTo);
             if(!Active||Lo>=Hi||!CanGuard||!B.Reflex.pending||B.GuardTarget.Get()!=Player||
                (B.DeflectPlayer.Get()==Player&&B.DeflectPlayerSwing==Swing)||
@@ -1011,7 +1094,7 @@ void ULSArmedEnemies::FindSteel(ACharacter* Player,uint64 Swing,const FLSBladeAr
                     c::Rod Moving,Old;
                     if(!Blade(XA,XB,Moving)||!Blade(Sample.Grip,Sample.Grip,Old))continue;
                     const c::Query Q{Dt*(Q1-Q0),0.,1.};
-                    Moving.radius=Old.radius=FMath::Clamp(double(GLSSteelAssistRadius.GetValueOnGameThread()),1.15,4.);
+                    Moving.radius=Old.radius=FMath::Clamp(double(GLSSteelAssistRadius.GetValueOnGameThread()),1.15,6.);
                     const auto Result=c::closingContact(OldPlayer?c::sweep(Old,Moving,Q):c::sweep(Moving,Old,Q));
                     if(Result.status!=c::Status::Impact)continue;
                     const double At=FMath::Lerp(Q0,Q1,Result.time);
@@ -1386,15 +1469,17 @@ void ULSArmedEnemies::PreparePlayerGuard(ACharacter* Player,float DeltaSeconds)
     // Choose a reachable future contact station, then guide the existing arm IK.
     FLSBladeArc Future(EnemyCurrent,EnemyCurrent);
     const auto Tuning=ag::pose_tuning(GLSGuardPoseResponsive.GetValueOnGameThread()!=0);
-    const double Horizon=FMath::Min3(Tuning.horizon,.249*B.ActiveDuration,(B.Duel.close-Phase)*B.ActiveDuration);
+    const auto GuardClock=LSPhaseClock(B.bRetimeNormal,B.Duel.open,B.Duel.close);
+    const double Horizon=GuardClock.horizon(Phase,B.ActiveDuration,B.Duel.close,Tuning.horizon);
+    const double ForecastEnd=GuardClock.advance(Phase,Horizon,B.ActiveDuration);
     const double ForecastOpen=FMath::Max(Phase,B.Duel.open-.025);
     const bool Forecast=Horizon>.01&&Future.Forecast(B.Graph->SteelClip(),B.Sword->GetRelativeTransform(),
-        Phase,Phase+Horizon/B.ActiveDuration,Enemy->GetVelocity()*Horizon);
+        Phase,ForecastEnd,Enemy->GetVelocity()*Horizon,GuardClock);
     double BestGap=1.e20;c::Pair Pair;FVector EnemyAxis=FVector::ZeroVector;
     const int32 Count=Forecast?8:1;
     for(int32 I=0;I<=Count;++I)
     {
-        const double PredictedPhase=Forecast?Phase+Horizon/B.ActiveDuration*double(I)/Count:Phase;
+        const double PredictedPhase=Forecast?GuardClock.advance(Phase,Horizon*double(I)/Count,B.ActiveDuration):Phase;
         if(PredictedPhase<ForecastOpen)continue; // don't latch onto the wind-up
         const auto Pose=Forecast?Future.At(double(I)/Count):EnemyCurrent;
         const FVector A=Pose.TransformPosition(S->BladeBaseLocal),Z=Pose.TransformPosition(S->BladeTipLocal);
@@ -1417,6 +1502,11 @@ void ULSArmedEnemies::PreparePlayerGuard(ACharacter* Player,float DeltaSeconds)
         {
             if(Latch)
             {
+                TArray<FLSGuardPoseCandidate> Search;FTransform Fallback=Target;
+                const double First=Horizon>.001?FMath::Clamp((GuardClock.time(ForecastOpen)-GuardClock.time(Phase))*B.ActiveDuration/Horizon,0.,1.):0.;
+                if(LSArmed::BuildGuardSearch(Player,Graph,Bridge->Sword->GetRelativeTransform(),Future,First,S,Search,Fallback))
+                    Graph->SetGuardPoseCandidates(Search,Bridge->Sword->GetRelativeTransform());
+                else Graph->SetGuardPoseCandidates({},Bridge->Sword->GetRelativeTransform());
                 GuardPlanEnemy=Enemy;GuardPlanSerial=B.Duel.serial;
                 GuardPlanLocal=Target.GetRelativeTransform(Mesh->GetComponentTransform());
                 UE_LOG(LogLSArmed,Log,TEXT("guard plan latched %s action=%llu"),*Enemy->GetName(),static_cast<unsigned long long>(B.Duel.serial));

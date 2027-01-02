@@ -957,7 +957,7 @@ bool ULSArenaBridge::StartSlash(bool bSkill,float Fraction)
     if(!FMath::IsFinite(Open)||!FMath::IsFinite(Close)||Open<0.||Close>1.||Open>=Close||
        S->BladeBaseLocal.ContainsNaN()||S->BladeTipLocal.ContainsNaN()||S->BladeBaseLocal.Equals(S->BladeTipLocal))return false;
     StopGuard();
-    UAnimMontage* Montage=Anim->PlaySlotAnimationAsDynamicMontage(Sequence,State->bSwordV5?ULSSwordAnimInstance::SwordSlot:S->AnimationSlot,bSkill?.04f:.10f,bSkill?.08f:.14f,Sequence->GetPlayLength()/Duration,1,0.f,0.f);
+    UAnimMontage* Montage=Anim->PlaySlotAnimationAsDynamicMontage(Sequence,State->bSwordV5?ULSSwordAnimInstance::SwordSlot:S->AnimationSlot,bSkill?.04f:.10f,bSkill?.08f:.14f,float(Sequence->GetPlayLength()/Duration*LSPhaseClock(bAuthored&&!bSkill,Open,Close).rate(0.)),1,0.f,0.f);
     if(!Montage)return false;
     EndDefense();
     State->bAlternateNext=!bSkill&&bAuthored&&!bAlternate;
@@ -1177,6 +1177,9 @@ void ULSArenaBridge::UpdateSlash(float DeltaTime)
     const double Position=Anim->Montage_GetPosition(Montage);
     if(!FMath::IsFinite(Position)){if(Diag.Mode)++Diag.InvalidPose;State->bPreviousBladeValid=false;return;}
     const double Normalized=FMath::Clamp(Position/Montage->GetPlayLength(),0.,1.);
+    const auto* PaceGraph=Cast<ULSSwordAnimInstance>(Anim);
+    if(PaceGraph&&PaceGraph->IsAuthored()&&!State->bSkillSwing&&State->SwingDuration>0.)
+        Anim->Montage_SetPlayRate(Montage,float(Montage->GetPlayLength()/State->SwingDuration*LSPhaseClock(true,State->ActiveOpen,State->ActiveClose).rate(Normalized)));
     // Read the evaluated socket directly, not an attached component that may
     // still have last frame's parent transform. Keep actual world movement.
     const FTransform Current=Sword->GetRelativeTransform()*Mesh->GetSocketTransform(S->HandSocket,RTS_World);

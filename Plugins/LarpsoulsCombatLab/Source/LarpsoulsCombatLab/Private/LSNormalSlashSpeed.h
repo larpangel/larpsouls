@@ -22,3 +22,8 @@ inline double LSClashOpen(double Open,double Duration)
 {
     return larpsouls::combat::clash_open(Open,Duration,GLSClashLeadMs.GetValueOnGameThread());
 }
+
+inline TAutoConsoleVariable<int32> GLSRetimeNormal(TEXT("ls.RetimeNormalSlashes"),1,
+    TEXT("1 allocates more of the authored normal-swing clock to visible active slash; 0 original pace."));
+inline larpsouls::combat::animation::PhaseClock LSPhaseClock(bool enabled,double Open,double Close)
+{return enabled&&GLSRetimeNormal.GetValueOnGameThread()!=0?larpsouls::combat::animation::PhaseClock{Open,Close}:larpsouls::combat::animation::PhaseClock{};}

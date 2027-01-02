@@ -17,8 +17,8 @@ inline GameplaySteelHit gameplaySteel(const EdgeBlade& a,const EdgeBlade& b,Quer
     // actual measured sweep, never for hypothetical future contact.
     if(raw.status!=Status::Miss||!std::isfinite(assistRadius)||assistRadius<=0.)return {exact,false,raw.status};
     Rod ra=a.rod,rb=b.rod;
-    ra.radius=std::max(ra.radius,std::min(4.,assistRadius));
-    rb.radius=std::max(rb.radius,std::min(4.,assistRadius));
+    ra.radius=std::max(ra.radius,std::min(8.,assistRadius));
+    rb.radius=std::max(rb.radius,std::min(8.,assistRadius));
     auto extra=closingContact(sweep(ra,rb,q));
     return {extra,extra.status==Status::Impact,raw.status};
 }

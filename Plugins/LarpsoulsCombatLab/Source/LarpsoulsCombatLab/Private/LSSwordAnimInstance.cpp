@@ -251,6 +251,13 @@ protected:
         const auto GuardTuning=larpsouls::combat::adaptive_guard::pose_tuning(ResponsiveGuard);
         GuardAssistWeight=FMath::Lerp(GuardAssistWeight,Assist?1.f:0.f,float(larpsouls::combat::animation::smooth_alpha(Dt,Assist?GuardTuning.blend:14.)));
         GuardAssistGoal=A->AdaptiveGuardLocal;
+        if(GuardSearchRevision!=A->GuardCandidateRevision)
+        {
+            GuardSearchRevision=A->GuardCandidateRevision;GuardSearch=A->GuardCandidates;GuardSearchAttachment=A->GuardCandidateAttachment;
+            bGuardChoiceMade=false;GuardChoiceBlend=0.f;
+        }
+        GuardSearchBase=Settings->BladeBaseLocal;GuardSearchTip=Settings->BladeTipLocal;
+        if(bGuardChoiceMade)GuardChoiceBlend=FMath::FInterpConstantTo(GuardChoiceBlend,1.f,Dt,24.f);
         A->ClashBiasAge+=FMath::Max(0.f,Dt);
         ClashBiasOffset=A->ClashBiasLocal*larpsouls::combat::adaptive_guard::micro_envelope(A->ClashBiasAge,A->ClashBiasETA);
         if(A->SteelAge<A->SteelHold+SteelRelease)
@@ -427,12 +434,33 @@ protected:
         if(GuardWeight>KINDA_SMALL_NUMBER&&GuardAssistWeight>KINDA_SMALL_NUMBER&&
             ContactWeight<=KINDA_SMALL_NUMBER&&ReactionWeight<=KINDA_SMALL_NUMBER)
         {
+            // Score achieved virtual rig poses, not the requested wrist goals.
+            if(!bGuardChoiceMade&&!GuardSearch.IsEmpty()&&GuardWeight>.38f&&GuardAssistWeight>.25f)
+            {
+                namespace c=larpsouls::contact;
+                const auto V=[](const FVector& P){return c::V{P.X,P.Y,P.Z};};
+                double Best=1.e20;FTransform Pick=GuardAssistGoal;
+                for(const auto& Candidate:GuardSearch)
+                {
+                    FPoseContext Trial(Output);Trial=Output;FTransform Achieved;
+                    if(!SteelArm(Trial.Pose,0,Candidate.Hand,Achieved,ResponsiveGuard))continue;
+                    const FTransform Grip=GuardSearchAttachment*Achieved;
+                    const auto Pair=c::segments(V(Grip.TransformPosition(GuardSearchBase)),V(Grip.TransformPosition(GuardSearchTip)),
+                        V(Candidate.EnemyBase),V(Candidate.EnemyTip));
+                    const double Gap=(Pair.a-Pair.b).length();
+                    const double Score=Gap+.08*FVector::Dist(Achieved.GetLocation(),Candidate.Hand.GetLocation());
+                    if(Score<Best){Best=Score;Pick=Candidate.Hand;}
+                }
+                GuardChoice=Pick;bGuardChoiceMade=true;GuardChoiceBlend=0.f;
+                UE_LOG(LogTemp,Log,TEXT("LSGuardPoseSearch: %d candidates best achieved score=%.2f"),GuardSearch.Num(),Best);
+            }
             FPoseContext Corrected(Output);Corrected=Output;
             FTransform Reached;
-            if(SteelArm(Corrected.Pose,0,GuardAssistGoal,Reached,ResponsiveGuard))
+            const FTransform GoalPose=bGuardChoiceMade?GuardChoice:GuardAssistGoal;
+            if(SteelArm(Corrected.Pose,0,GoalPose,Reached,ResponsiveGuard))
             {
                 FAnimationPoseData Live(Output),Goal(Corrected);
-                FAnimationRuntime::BlendTwoPosesTogetherInPlace(Live,Goal,1.f-FMath::Clamp(GuardAssistWeight*GuardWeight,0.f,1.f));
+                FAnimationRuntime::BlendTwoPosesTogetherInPlace(Live,Goal,1.f-FMath::Clamp(GuardAssistWeight*GuardWeight*(GuardSearch.IsEmpty()?1.f:bGuardChoiceMade?GuardChoiceBlend:0.f),0.f,1.f));
             }
         }
         if(ContactWeight>0.&&ContactClip&&ReactionWeight<=KINDA_SMALL_NUMBER)
@@ -467,7 +495,12 @@ protected:
     }
 private:
     FTransform ContactGoal=FTransform::Identity,ContactGrip=FTransform::Identity,GuardAssistGoal=FTransform::Identity;
-    float GuardAssistWeight=0.f;
+    float GuardAssistWeight=0.f,GuardChoiceBlend=0.f;
+    uint32 GuardSearchRevision=0;
+    bool bGuardChoiceMade=false;
+    TArray<FLSGuardPoseCandidate> GuardSearch;
+    FTransform GuardChoice=FTransform::Identity,GuardSearchAttachment=FTransform::Identity;
+    FVector GuardSearchBase=FVector::ZeroVector,GuardSearchTip=FVector::ZeroVector;
     FVector ClashBiasOffset=FVector::ZeroVector;
     bool ResponsiveGuard=false;
     UAnimSequence* ContactClip=nullptr;
@@ -622,6 +655,10 @@ void ULSSwordAnimInstance::SetClashBias(const FVector& WorldOffset,double ETA)
     if(!Mesh||!CanPlanClashBias()||WorldOffset.ContainsNaN()||!FMath::IsFinite(ETA)||ETA<.055||ETA>.35)return;
     ClashBiasLocal=Mesh->GetComponentTransform().InverseTransformVectorNoScale(WorldOffset).GetClampedToMaxSize(7.);
     ClashBiasAge=0.;ClashBiasETA=ETA;bClashBiasPlanned=true;
+}
+void ULSSwordAnimInstance::SetGuardPoseCandidates(const TArray<FLSGuardPoseCandidate>& Candidates,const FTransform& Attachment)
+{
+    GuardCandidates=Candidates;GuardCandidateAttachment=Attachment;++GuardCandidateRevision;
 }
 void ULSSwordAnimInstance::SetAdaptiveGuardTarget(const FTransform& HandWorld,float Dt)
 {

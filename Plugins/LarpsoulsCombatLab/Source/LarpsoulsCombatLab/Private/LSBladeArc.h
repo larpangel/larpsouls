@@ -63,7 +63,7 @@ struct FLSBladeArc
     // Assumes the current residual pose and linear actor velocity persist.
     // This can inform diagnostics; it never authorizes a collision.
     bool Forecast(const UAnimSequence* Clip,const FTransform& Attachment,double From,double To,
-                  const FVector& Travel)
+                  const FVector& Travel,larpsouls::combat::animation::PhaseClock Clock={})
     {
         if(!Clip||!Clip->GetSkeleton()||!(From>=0.&&To<=1.&&To>From&&To-From<=.25)||
             Travel.ContainsNaN()||P[0].ContainsNaN())return false;
@@ -75,7 +75,7 @@ struct FLSBladeArc
         FTransform Raw[Count+1];
         for(int32 I=0;I<=Count;++I)
         {
-            FAnimExtractContext Context(FMath::Lerp(From,To,double(I)/Count)*Clip->GetPlayLength(),false);
+            FAnimExtractContext Context(Clock.phase(FMath::Lerp(Clock.time(From),Clock.time(To),double(I)/Count))*Clip->GetPlayLength(),false);
             FTransform Grip=Attachment;
             for(int32 J=Hand;J!=INDEX_NONE;J=Ref.GetParentIndex(J))
             {
