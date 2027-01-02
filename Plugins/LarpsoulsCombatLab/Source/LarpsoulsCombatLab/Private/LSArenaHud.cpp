@@ -196,10 +196,10 @@ int32 ULSArenaHud::NativePaint(const FPaintArgs& Args, const FGeometry& Geometry
     const int32 Base = Super::NativePaint(Args,Geometry,Clip,List,Layer,Style,Enabled);
     APlayerController* PC = GetOwningPlayer();
     const FVector2D Size = Geometry.GetLocalSize();
-    int32 X = 0, Y = 0;
+    int32 ViewportWidth = 0, ViewportHeight = 0;
     if (!PC || Hp < 0 || Size.X <= 0 || Size.Y <= 0) return Base;
-    PC->GetViewportSize(X,Y);
-    if (X <= 0 || Y <= 0) return Base;
+    PC->GetViewportSize(ViewportWidth,ViewportHeight);
+    if (ViewportWidth <= 0 || ViewportHeight <= 0) return Base;
     const auto* S = GetDefault<ULSArenaHudSettings>();
     const float Unit = float(FMath::Min(Size.X/1920., Size.Y/1080.));
     const float Scale = Unit * FMath::Clamp(S->Scale,.5f,2.f);
@@ -296,7 +296,7 @@ int32 ULSArenaHud::NativePaint(const FPaintArgs& Args, const FGeometry& Geometry
         const FVector Anchor = Crown + FVector::UpVector*S->HeadOffsetCm;
         FVector2D Pixel;
         if (!PC->ProjectWorldLocationToScreen(Anchor,Pixel,false)) continue;
-        const FVector2D Center(Pixel.X*Size.X/X, Pixel.Y*Size.Y/Y);
+        const FVector2D Center(Pixel.X*Size.X/ViewportWidth, Pixel.Y*Size.Y/ViewportHeight);
         const float K=Scale*ls_hud::enemy_scale(static_cast<float>(FVector::Distance(Eye,Anchor)),S->RangeCm,S->DistanceScaleVariation);
         const float Half=S->EnemyBarWidth*.5f*K;
         const float Height=S->EnemyBarHeight*K;
