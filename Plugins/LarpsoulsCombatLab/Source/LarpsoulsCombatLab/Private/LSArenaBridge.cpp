@@ -1,5 +1,6 @@
 #include "LSArenaBridge.h"
 #include "LSArenaHud.h"
+#include "LSArmedEnemies.h"
 #include "LSSwordAnimInstance.h"
 #include "LSWeaponVisualSettings.h"
 #include "LSFirstPersonSwordViewModel.h"
@@ -288,6 +289,7 @@ struct FLSArenaRuntime
     TSharedPtr<FLSChargedSlashLedger> SkillLedger;
     bool bProjectileLaunched=false;
     FTransform PreviousBlade,PreviousPawn;
+    uint64 SlashId=0;
     double PreviousNormalized=0.;
     bool bPreviousBladeValid=false;
     TWeakObjectPtr<USkeletalMeshComponent> SwingMesh;
@@ -863,6 +865,7 @@ bool ULSArenaBridge::StartSlash(bool bSkill,float Fraction)
     EndDefense();
     State->bAlternateNext=!bSkill&&bAuthored&&!bAlternate;
     State->LastNormalAttackAt=bSkill?-100.:Now;
+    ++State->SlashId;
     State->AttackMontage=Montage;State->bSkillSwing=bSkill;State->SkillFraction=Fraction;
     State->BladeDiag=FBladeDiag{};State->BladeDiag.Mode=BladeDiagMode();
     const FLSOptions Options=ULSOptionsLibrary::LoadOptions();
@@ -895,6 +898,16 @@ bool ULSArenaBridge::StartSlash(bool bSkill,float Fraction)
     UE_LOG(LogTemp,Log,TEXT("LSArena: weighted slash %s %s clip=%s aimPitch=%.1f"),bSkill?TEXT("skill"):TEXT("normal"),bMoving?TEXT("moving"):TEXT("planted"),*Sequence->GetName(),Controller->GetControlRotation().GetNormalized().Pitch);
     return true;
 }
+uint64 ULSArenaBridge::VisibleSlash(const ACharacter* Player) const
+{
+    if(!State||!Player||Pawn.Get()!=Player||!State->AttackMontage.IsValid())return 0;
+    auto* Mesh=State->SwingMesh.Get();
+    auto* Anim=Mesh?Mesh->GetAnimInstance():nullptr;
+    auto* M=State->AttackMontage.Get();
+    return Anim&&Anim->Montage_IsPlaying(M)&&
+        State->PreviousNormalized<State->ActiveClose?State->SlashId:0;
+}
+
 void ULSArenaBridge::StopSlash()
 {
     if(!State)return;
@@ -1068,6 +1081,10 @@ void ULSArenaBridge::UpdateSlash(float DeltaTime)
     if(Normalized<PreviousNormalized){Diag.StopReason=TEXT("montage_rewind");StopSlash();return;}
 
     const auto Interval=blade::clip(PreviousNormalized,Normalized,State->ActiveOpen,State->ActiveClose);
+    FVector GuardPoint=FVector::ZeroVector;
+    auto* Armed=GetWorld()->GetSubsystem<ULSArmedEnemies>();
+    const double GuardAt=Armed?Armed->SampleGuard(Pawn.Get(),State->SlashId,Prev,Current,
+        Interval?Interval->begin:0.,Interval?Interval->end:0.,GuardPoint):2.;
     if(!Interval)
     {
         if(Diag.Mode)
@@ -1124,7 +1141,8 @@ void ULSArenaBridge::UpdateSlash(float DeltaTime)
     // active slash, using its clipped evaluated blade motion rather than a
     // camera-fixed visual. Close and ranged contacts share the cast ledger.
     const double EmitAt=(State->ActiveOpen+State->ActiveClose)*.5;
-    if(State->bSkillSwing&&!State->bProjectileLaunched&&State->SkillLedger&&PreviousNormalized<=EmitAt&&Normalized>=EmitAt)
+    const double GuardPosition=FMath::Lerp(PreviousNormalized,Normalized,GuardAt);
+    if((GuardAt>1.||EmitAt<GuardPosition)&&State->bSkillSwing&&!State->bProjectileLaunched&&State->SkillLedger&&PreviousNormalized<=EmitAt&&Normalized>=EmitAt)
     {
         State->bProjectileLaunched=true;
         FVector AimOrigin,Aim;FRotator AimRotation;
@@ -1188,6 +1206,14 @@ void ULSArenaBridge::UpdateSlash(float DeltaTime)
     for(int32 Step=0;Step<=Steps;++Step)
     {
         const double Alpha=FMath::Lerp(Interval->begin,Interval->end,static_cast<double>(Step)/Steps);
+        if(Alpha>=GuardAt)
+        {
+            Diag.StopReason=TEXT("guard_steel");
+            ImpactFeedback(TEXT("guard_steel"),6,GuardPoint);
+            UE_LOG(LogTemp,Log,TEXT("LSArena: enemy steel intercepted slash at %.3f"),GuardPosition);
+            StopSlash();
+            return;
+        }
         const FTransform Pose=Blend(Prev,Current,Alpha);
         const FTransform Body=Blend(PrevPawn,CurrentPawn,Alpha);
         const FVector Base=Pose.TransformPosition(State->BladeBaseLocal),Tip=Pose.TransformPosition(State->BladeTipLocal);

@@ -1,6 +1,25 @@
 # Contact Lab v1
 
-Experimental branch based on 85c3293. All gameplay paths stay on the accepted build. There are two independently testable pieces. The native arena predicts outcomes. The opt-in Unreal observer measures actual animated sword crossings, without applying those outcomes.
+Experimental branch based on 85c3293. The accepted build is unchanged. Reactive enemy guard now affects standalone gameplay on this branch. The optional observer and native cut estimates remain separate.
+
+## Reactive enemy guard
+
+Rebuild the branch in a separate project with the accepted assets. Start standalone PIE. Use `ls.EnemyGuardMS 55` for the default reaction delay, `ls.EnemyGuardMS 0` for faster testing or `ls.EnemyGuardMS -1` to disable. The timer allows another 55 ms for the existing upper-body pose. Tick and animation timing can add delay. No new animation is installed.
+
+Ready armed enemies with a defense clip can reserve a guard when they see an actual player slash within 235 cm, inside their frontal 120 degrees, and aimed generally toward them. No reaction to holding charge alone. An existing attack, charge, montage, cooldown, stagger, airborne state, physical hit reaction or knockback takes priority. Each attempt lasts at most 620 ms after raising, has a further 320 ms cooldown and cannot repeat for the same swing.
+
+The active player slash and guard use both world sword transforms sampled together. A closing steel contact after the raise delay, with clear paths to both grips and blades, interrupts through the existing 80 ms montage stop and impact feedback. Earlier accepted damage stays. An earlier projectile survives, a release at or after interception is suppressed. No automatic cone immunity, perfect parry or stamina reward. Existing assisted body sweeps can still hit first. No general attack-vs-attack interruption, persistent blade constraint, or IK yet.
+
+Try approaching before the enemy commits, swing straight into the guard, then aim around it. Look for "enemy steel intercepted slash" in LogTemp. Repeat from behind, during a committed bot slash and with guard disabled. Use `ls.ContactProbe draw 1.15` for blade evidence. The observer sees idle crossings too. Check both views at 30 and 120 FPS. If the bot raises but misses, record its blade alignment before changing the radius.
+
+Native regression from the repository root in a VS developer shell
+
+```
+cl /nologo /std:c++17 /O2 /W4 /WX /EHsc /ICombatLab/include CombatLab/tests/enemy_reflex_test.cpp
+.\enemy_reflex_test.exe
+```
+
+36 guard checks and 5,868 contact checks passed. The two changed Unreal translation units compiled against UE 5.9. Module linking and PIE are pending.
 
 ## Cut damage experiment
 
@@ -20,7 +39,7 @@ Build the branch in an isolated project with the accepted content and a full Dev
 2. At 30 FPS, cross blades fast, then hold them together and slide apart. Look for one yellow marker per entry, with a normal. A marker is historical and lasts 250 ms. Current poses can already be apart. Re-entry requires separation by another 0.5 cm. Starting overlapped does not earn a clash.
 3. Repeat with a near miss and at 60 FPS. Compare radii 0.8, 1.15 and 1.5 on the same motion. Pick the smallest radius that still reads as touching. Check hilt against tip as well as tip against tip.
 4. Try beside a doorway. Red means a current-world Visibility or Pawn trace obstructed a body-to-grip or grip-to-contact segment. This is a diagnostic, not historical wall CCD. Other actors can obstruct it.
-5. Save LogLSContact lines and the off summary, plus a clip for a surprising contact. u/v are fractions from blade base to tip. Speeds are cm/s. Look for uncertain predictions, skipped transitions and missing pairs. Idle contacts count here. No damage, guard, stamina, launch or camera changes are expected.
+5. Save LogLSContact lines and the off summary, plus a clip for a surprising contact. u/v are fractions from blade base to tip. Speeds are cm/s. Look for uncertain predictions, skipped transitions and missing pairs. Idle contacts count here. The observer itself never changes gameplay. Disable reactive guards for a baseline comparison.
 
 The observer samples post-actor tick, using the configured mesh attached to the full-body sword character. It never scales length by assisted reach. It discards changed meshes, scale jumps, gaps over 125 ms, turns above 120 degrees and large position jumps. Inspect discontinuities before increasing radius. Straight interpolation of the grip and shortest-arc rotation cannot recover hidden reversals within one frame.
 
@@ -43,7 +62,7 @@ MSVC 14.44 passed 5,868 checks. The fixed seed produced 288 contacts in 4,000 mo
 - Only a physical steel or shield intercept can spend the existing one-perfect-per-press guard. A later paid block uses the existing multiplier. A direct exposed body hit bypasses guard in this experiment. Guard facing is approximated from pivots. Supply the gameplay facing and stamina ledger before live use. Keep guarding weapons passive during a guard to avoid ambiguous attack ownership.
 - constrain proposes a rigid impact pose with bounded slide and withdrawal. If the arm cannot reach, disengage and recover. Re-sweep corrected paths before applying them. Mount models a damped local camera attachment driven by contact. Apply after raw aim and keep projectile aim independent. Neither helper drives bones, the pawn or the camera in this branch.
 
-## Before enabling physical response
+## Before enabling broader physical response
 
 First compare captured crossings with video. Then run the full queue in shadow against the existing hit and projectile decisions. Resolve remaining time after each correction, including persistent contacts, release and re-entry. Validate wrist reach and authored recovery in both views before enabling one opponent. This prototype invalidates stopped paths without reconstructing the rest of the frame. It does not yet prevent visual clipping. Leave existing held-input handling intact.
 

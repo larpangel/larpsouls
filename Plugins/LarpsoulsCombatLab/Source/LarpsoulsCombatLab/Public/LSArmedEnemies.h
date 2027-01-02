@@ -28,6 +28,8 @@ public:
     UPROPERTY(Config) float CooldownSeconds = .26f;
     UPROPERTY(Config) float StaggerSeconds = .85f;
     UPROPERTY(Config) float Damage = 1.f;
+    double SampleGuard(class ACharacter* Player,uint64 Swing,const FTransform& Prev,const FTransform& Current,
+                       double From,double To,FVector& Point);
 private:
     void AfterActors(UWorld* World,ELevelTick TickType,float DeltaSeconds);
     TArray<TSharedPtr<FLSArmedBot>> Bots;

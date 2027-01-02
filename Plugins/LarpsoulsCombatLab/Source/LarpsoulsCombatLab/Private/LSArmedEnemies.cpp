@@ -4,6 +4,8 @@
 #include "LSSwordAnimInstance.h"
 #include "LSWeaponVisualSettings.h"
 #include "larpsouls/armed_enemy.hpp"
+#include "larpsouls/enemy_reflex.hpp"
+#include "HAL/IConsoleManager.h"
 #include "larpsouls/arena_boss.hpp"
 #include "LarpsoulsOptions.h"
 #include "Materials/MaterialInstanceDynamic.h"
@@ -41,6 +43,11 @@ struct FLSArmedBot
     bool OldPawnTick=false, OldOrient=false, OldControllerYaw=false, OldDesired=false;
     bool OldBrainTick=false, OldRate=false, OldAITick=false;
     larpsouls::enemy::Duel Duel;
+    larpsouls::enemy::Reflex Reflex;
+    uint64 GuardSampleId=0;
+    double GuardSampleTime=-1.;
+    FTransform GuardGrip=FTransform::Identity;
+    TWeakObjectPtr<ACharacter> GuardTarget;
     larpsouls::enemy::boss::Cycle BossCycle;
     bool bBoss=false,bBossGlow=false;
     double ChargeUntil=-1.,ActiveDuration=1.12,ActiveCooldown=.26,ActiveDamageScale=1.;
@@ -57,6 +64,8 @@ struct FLSArmedBot
 namespace LSArmed
 {
 using namespace larpsouls::enemy;
+static TAutoConsoleVariable<int32> GuardDelay(TEXT("ls.EnemyGuardMS"),55,
+    TEXT("Reaction before raising guard in ms, plus 55 ms pose blend. Negative disables."));
 namespace blade = larpsouls::combat::blade;
 namespace boss = larpsouls::enemy::boss;
 
@@ -452,6 +461,16 @@ void Think(FLSArmedBot& B,ACharacter* Player,const FDamageCall& Call,const larps
     auto* AI=B.AI.Get();
     auto* Graph=B.Graph.Get();
     auto* W=P->GetWorld();
+    if(B.GuardTarget.Get()!=Player)
+    {
+        B.Reflex={};B.GuardTarget=Player;B.GuardSampleId=0;
+    }
+    if(!Player||B.Duel.stage(Now)!=Stage::Ready||B.ChargeUntil>=0.||
+       Graph->IsAnyMontagePlaying()||B.Brain->IsRunning()||!P->GetCharacterMovement()->IsMovingOnGround())
+    {
+        B.Reflex.cancel();
+        Graph->SetDefenseVisualState(false,100.f);
+    }
     if (!Player || !P->GetCharacterMovement()->IsMovingOnGround() ||
         B.Brain->IsRunning())
     {
@@ -493,6 +512,22 @@ void Think(FLSArmedBot& B,ACharacter* Player,const FDamageCall& Call,const larps
     const double Distance=Delta.Size();
     const bool Visible=Distance<=R.acquire &&
         Clear(W,P,Player,P->GetActorLocation(),Player->GetActorLocation());
+    const int32 Delay=GuardDelay.GetValueOnGameThread();
+    auto* Arena=W->GetSubsystem<ULSArenaBridge>();
+    const FVector Direction=Delta.GetSafeNormal2D();
+    const bool Free=Delay>=0&&Graph->HasDefensePose()&&B.Duel.stage(Now)==Stage::Ready&&
+        !P->GetMesh()->IsAnySimulatingPhysics()&&
+        !P->GetCharacterMovement()->GetRootMotionSource(FName(TEXT("LSEnemyKnockback"))).IsValid();
+    const bool Defending=B.Reflex.step(Now,Arena?Arena->VisibleSlash(Player):0,Free,Visible,Distance,
+        FVector::DotProduct(P->GetActorForwardVector(),Direction),
+        FVector::DotProduct(Player->GetActorForwardVector(),-Direction),FMath::Clamp(Delay,0,500)/1000.);
+    Graph->SetDefenseVisualState(B.Reflex.raised(Now),100.f);
+    if(Defending)
+    {
+        AI->StopMovement();B.PathAt=0;
+        Graph->SetCombatVisualState(false,false,false);
+        return;
+    }
     const Plan Task=B.Duel.decide(R,Now,Distance,
         FVector::DotProduct(P->GetActorForwardVector(),Delta.GetSafeNormal2D()),Visible);
     if (Task==Plan::Wait) { AI->StopMovement(); B.PathAt=0; return; }
@@ -618,4 +653,65 @@ void ULSArmedEnemies::AfterActors(UWorld* World,ELevelTick TickType,float DeltaS
         const bool Live=Eligible && LSArmed::Alive(Player,TEXT("BP_CombatCharacter_C"));
         LSArmed::Think(B,Live?Player:nullptr,Call,R,S,Now,DeltaSeconds,Damage,HitReactions.Get());
     }
+}
+
+double ULSArmedEnemies::SampleGuard(ACharacter* Player,uint64 Swing,const FTransform& Prev,
+    const FTransform& Current,double From,double To,FVector& Point)
+{
+    namespace c=larpsouls::contact;
+    double Best=2.;
+    if(!bEnabled||!IsValid(Player)||LSArmed::GuardDelay.GetValueOnGameThread()<0)return Best;
+    const auto* S=GetDefault<ULSWeaponVisualSettings>();
+    const double Now=GetWorld()->GetTimeSeconds();
+    auto Blade=[S](const FTransform& A,const FTransform& B,c::Rod& Out)
+    {
+        if(A.ContainsNaN()||B.ContainsNaN()||!A.GetScale3D().Equals(B.GetScale3D())||
+           FVector::Dist(A.GetLocation(),B.GetLocation())>200.)return false;
+        auto Vec=[](FVector V){return c::V{V.X,V.Y,V.Z};};
+        FQuat Q=(B.GetRotation()*A.GetRotation().Inverse()).GetNormalized();
+        if(Q.W<0.)Q=Q*(-1.);
+        FVector Axis;double Angle;
+        Q.ToAxisAndAngle(Axis,Angle);
+        if(Angle>2.094396)return false;
+        if(Angle<1.e-7){Axis=FVector::UpVector;Angle=0.;}
+        Out={{Vec(A.GetLocation()),Vec(B.GetLocation()-A.GetLocation()),Vec(Axis.GetSafeNormal()),Angle},
+             Vec(A.TransformPosition(S->BladeBaseLocal)),Vec(A.TransformPosition(S->BladeTipLocal)),1.15};
+        return true;
+    };
+    c::Rod Attack;
+    const bool Active=From<To&&Blade(Prev,Current,Attack);
+    for(const auto& Bot:Bots)
+    {
+        auto& B=*Bot;
+        auto* P=B.Pawn.Get();
+        if(!P||!P->GetMesh()||!B.Sword.IsValid()||!B.Graph.IsValid())continue;
+        const auto Start=B.GuardGrip;
+        const double Dt=Now-B.GuardSampleTime;
+        const bool Same=B.GuardSampleId==Swing;
+        B.GuardGrip=LSArmed::Grip(B,S);
+        B.GuardSampleTime=Now;B.GuardSampleId=Swing;
+        if(!Same||!Active||!B.Reflex.pending||B.GuardTarget.Get()!=Player||
+           B.Duel.stage(Now)!=larpsouls::enemy::Stage::Ready||B.ChargeUntil>=0.||
+           B.Graph->IsAnyMontagePlaying()||P->GetMesh()->IsAnySimulatingPhysics()||
+           !P->GetCharacterMovement()||!P->GetCharacterMovement()->IsMovingOnGround()||
+           P->GetCharacterMovement()->GetRootMotionSource(FName(TEXT("LSEnemyKnockback"))).IsValid()||
+           !LSArmed::Alive(P,TEXT("BP_CombatEnemy_C")))continue;
+        const FVector Delta=Player->GetActorLocation()-P->GetActorLocation();
+        if(FVector::DotProduct(P->GetActorForwardVector(),Delta.GetSafeNormal2D())<.5)continue;
+        c::Rod Defense;
+        if(!Blade(Start,B.GuardGrip,Defense))continue;
+        auto H=B.Reflex.intercept(Swing,Now,Dt,From,To,Attack,Defense);
+        if(H.status!=c::Status::Impact||H.time>=Best)continue;
+        const FVector Contact(H.point.x,H.point.y,H.point.z);
+        auto ClearPath=[&](ACharacter* Owner,const c::Rod& Rod)
+        {
+            const c::V G=Rod.m.center(H.time);
+            const FVector GripPoint(G.x,G.y,G.z);
+            return LSArmed::Clear(GetWorld(),P,Player,Owner->GetActorLocation(),GripPoint)&&
+                LSArmed::Clear(GetWorld(),P,Player,GripPoint,Contact);
+        };
+        if(!ClearPath(Player,Attack)||!ClearPath(P,Defense))continue;
+        Best=H.time;Point=Contact;
+    }
+    return Best;
 }
