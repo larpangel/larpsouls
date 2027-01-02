@@ -37,7 +37,9 @@ private:
     TWeakObjectPtr<UCameraComponent> PreviousCamera;
     TWeakObjectPtr<USkeletalMeshComponent> HiddenMesh;
     bool bPreviousOwnerNoSee = false;
+    bool bChangedHeadHide = false;
 
     UPROPERTY(Transient)
     TObjectPtr<UCameraComponent> FirstPersonCamera = nullptr;
 };
+

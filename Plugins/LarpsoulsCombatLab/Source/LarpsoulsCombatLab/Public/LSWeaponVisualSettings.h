@@ -4,6 +4,7 @@
 #include "LSWeaponVisualSettings.generated.h"
 class UStaticMesh;
 class UMaterialInterface;
+class UAnimSequence;
 
 // A replaceable visual only. Does not change collision or damage.
 UCLASS(Config=Game,DefaultConfig,meta=(DisplayName="Larpsouls Sword Visual"))
@@ -18,14 +19,22 @@ public:
     TSoftObjectPtr<UMaterialInterface> ChargeBladeMaterial{FSoftObjectPath(TEXT("/Game/Larpsouls/Weapons/M_LS_ChargeBlade.M_LS_ChargeBlade"))};
     UPROPERTY(Config,EditAnywhere,Category="Asset") FName BladeSlot=TEXT("M_LS_Blade");
     UPROPERTY(Config,EditAnywhere,Category="ThirdPerson") FName HandSocket=TEXT("hand_r");
-    UPROPERTY(Config,EditAnywhere,Category="ThirdPerson") FVector HandOffset=FVector(4,0,0);
-    UPROPERTY(Config,EditAnywhere,Category="ThirdPerson") FRotator HandRotation=FRotator(0,0,90);
+    UPROPERTY(Config,EditAnywhere,Category="ThirdPerson") FVector HandOffset=FVector(-5,0,0);
+    UPROPERTY(Config,EditAnywhere,Category="ThirdPerson") FRotator HandRotation=FRotator::ZeroRotator;
     UPROPERTY(Config,EditAnywhere,Category="ThirdPerson",meta=(ClampMin="0.1",ClampMax="2")) float HandScale=1.f;
     UPROPERTY(Config,EditAnywhere,Category="FirstPerson") FVector ViewOffset=FVector(65,28,-38);
     UPROPERTY(Config,EditAnywhere,Category="FirstPerson") FRotator ViewRotation=FRotator(-18,0,-18);
     UPROPERTY(Config,EditAnywhere,Category="FirstPerson",meta=(ClampMin="0.1",ClampMax="2")) float ViewScale=.70f;
     UPROPERTY(Config,EditAnywhere,Category="Charge",meta=(ClampMin="0",ClampMax="20")) float MaxGlow=5.f;
-    UPROPERTY(Config,EditAnywhere,Category="Animation",meta=(ClampMin="0.1",ClampMax="2")) float NormalSwingSeconds=.32f;
-    UPROPERTY(Config,EditAnywhere,Category="Animation",meta=(ClampMin="0.1",ClampMax="3")) float SkillSwingSeconds=.65f;
+    UPROPERTY(Config,EditAnywhere,Category="Animation") TSoftObjectPtr<UAnimSequence> NormalAnimation{FSoftObjectPath(TEXT("/Game/Larpsouls/Animations/LS_SwordSlash_v1.LS_SwordSlash_v1"))};
+    UPROPERTY(Config,EditAnywhere,Category="Animation") TSoftObjectPtr<UAnimSequence> SkillAnimation{FSoftObjectPath(TEXT("/Game/Larpsouls/Animations/LS_SwordSkill_v2.LS_SwordSkill_v2"))};
+    UPROPERTY(Config,EditAnywhere,Category="Animation") FName AnimationSlot=TEXT("DefaultSlot");
+    UPROPERTY(Config,EditAnywhere,Category="Animation",meta=(ClampMin="0.1",ClampMax="2")) float NormalSwingSeconds=.533333f;
+    UPROPERTY(Config,EditAnywhere,Category="Animation",meta=(ClampMin="0.1",ClampMax="3")) float SkillSwingSeconds=.71f;
+    UPROPERTY(Config,EditAnywhere,Category="Combat",meta=(ClampMin="0",ClampMax="10")) float NormalDamage=1.f;
+    UPROPERTY(Config,EditAnywhere,Category="Combat",meta=(ClampMin="0",ClampMax="10")) float SkillDamage=2.f;
+    UPROPERTY(Config,EditAnywhere,Category="Combat",meta=(ClampMin="1",ClampMax="15")) float BladeSweepRadius=5.f;
+    UPROPERTY(Config,EditAnywhere,Category="Combat",meta=(ClampMin="0.1",ClampMax="1")) float AttackSprintMultiplier=.88f;
 };
+
 

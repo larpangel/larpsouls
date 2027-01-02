@@ -21,12 +21,15 @@ public:
 
     // Relative to the pawn root (capsule for the current mannequin).
     UPROPERTY(Config, EditAnywhere, BlueprintReadOnly, Category="First Person")
-    FVector FirstPersonOffset = FVector(5.0, 0.0, 64.0);
+    FVector FirstPersonOffset = FVector(15.0, 0.0, 64.0);
 
     UPROPERTY(Config, EditAnywhere, BlueprintReadOnly, Category="First Person", meta=(ClampMin="60.0",ClampMax="120.0"))
     float FirstPersonFOV = 90.0f;
 
     // Placeholder mannequin only: prevent looking from inside the head.
     UPROPERTY(Config, EditAnywhere, BlueprintReadOnly, Category="First Person")
-    bool bHideLocalCharacterMesh = true;
+    bool bHideLocalCharacterMesh = false;
+    UPROPERTY(Config, EditAnywhere, BlueprintReadOnly, Category="First Person")
+    bool bHideHeadOnly = true;
 };
+

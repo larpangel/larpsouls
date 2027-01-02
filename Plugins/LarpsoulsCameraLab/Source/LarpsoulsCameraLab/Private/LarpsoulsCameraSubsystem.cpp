@@ -99,7 +99,7 @@ bool ULarpsoulsCameraSubsystem::BeginFirstPerson(APlayerController* PC)
     FirstPersonCamera = NewCamera;
     ActiveCamera->Deactivate();
     NewCamera->Activate(true);
-    if (Settings->bHideLocalCharacterMesh)
+    if (Settings->bHideLocalCharacterMesh || Settings->bHideHeadOnly)
     {
         if (ACharacter* Character = Cast<ACharacter>(Pawn))
         {
@@ -107,7 +107,9 @@ bool ULarpsoulsCameraSubsystem::BeginFirstPerson(APlayerController* PC)
             {
                 HiddenMesh = Mesh;
                 bPreviousOwnerNoSee = Mesh->bOwnerNoSee;
-                Mesh->SetOwnerNoSee(true);
+                if (Settings->bHideLocalCharacterMesh) Mesh->SetOwnerNoSee(true);
+                else if (Mesh->GetBoneIndex(TEXT("head")) != INDEX_NONE && !Mesh->IsBoneHiddenByName(TEXT("head")))
+                { Mesh->HideBoneByName(TEXT("head"), PBO_None); bChangedHeadHide=true; }
             }
         }
     }
@@ -117,7 +119,8 @@ bool ULarpsoulsCameraSubsystem::BeginFirstPerson(APlayerController* PC)
 
 void ULarpsoulsCameraSubsystem::RestoreThirdPerson()
 {
-    if (USkeletalMeshComponent* Mesh = HiddenMesh.Get()) { Mesh->SetOwnerNoSee(bPreviousOwnerNoSee); }
+    if (USkeletalMeshComponent* Mesh = HiddenMesh.Get()) { Mesh->SetOwnerNoSee(bPreviousOwnerNoSee); if (bChangedHeadHide) Mesh->UnHideBoneByName(TEXT("head")); }
+    bChangedHeadHide=false;
     HiddenMesh.Reset();
     if (IsValid(FirstPersonCamera))
     {
@@ -136,3 +139,4 @@ void ULarpsoulsCameraSubsystem::Deinitialize()
     RestoreThirdPerson();
     Super::Deinitialize();
 }
+

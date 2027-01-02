@@ -40,6 +40,9 @@ private:
     void UpdateLock(float DeltaTime);
     void SetupSword();
     void UpdateSword(float DeltaTime);
+    bool StartSlash(bool bSkill,float Fraction);
+    void UpdateSlash(float DeltaTime);
+    void StopSlash();
     UFUNCTION() void NormalAttack();
     UFUNCTION() void ParryPreview();
     UFUNCTION() void ChargeStarted();
@@ -56,5 +59,6 @@ private:
     UPROPERTY(Transient) TObjectPtr<UMaterialInstanceDynamic> Blade;
     TArray<uint32> BindingHandles;
 };
+
 
 
