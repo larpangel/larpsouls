@@ -11,6 +11,7 @@ class UEnhancedInputLocalPlayerSubsystem;
 class UInputMappingContext;
 class ULarpsoulsTechniqueComponent;
 class UStaticMeshComponent;
+class ULSFirstPersonSwordViewModel;
 class UMaterialInstanceDynamic;
 class UMaterialInterface;
 class UProceduralMeshComponent;
@@ -66,6 +67,7 @@ private:
     UPROPERTY(Transient) TObjectPtr<UInputMappingContext> Context;
     UPROPERTY(Transient) TObjectPtr<ULarpsoulsTechniqueComponent> Technique;
     UPROPERTY(Transient) TObjectPtr<UStaticMeshComponent> Sword;
+    UPROPERTY(Transient) TObjectPtr<ULSFirstPersonSwordViewModel> ViewSword;
     UPROPERTY(Transient) TObjectPtr<UMaterialInstanceDynamic> Blade;
     UPROPERTY(Transient) TObjectPtr<UMaterialInterface> BaseBlade;
     UPROPERTY(Transient) TObjectPtr<UProceduralMeshComponent> Trail;

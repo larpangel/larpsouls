@@ -31,7 +31,16 @@ public:
     UPROPERTY(Config, EditAnywhere, BlueprintReadOnly, Category="First Person", meta=(ClampMin="60.0",ClampMax="120.0"))
     float FirstPersonFOV = 90.0f;
 
-    // Placeholder mannequin only: prevent looking from inside the head.
+    // First-person presentation is independent of the old head-only options.
+    // Turning it off restores the legacy body/weapon presentation.
+    UPROPERTY(Config, EditAnywhere, BlueprintReadOnly, Category="First Person | Viewmodel")
+    bool bUseFirstPersonPresentation = true;
+    UPROPERTY(Config, EditAnywhere, BlueprintReadOnly, Category="First Person | Viewmodel", meta=(ClampMin="60.0",ClampMax="120.0"))
+    float FirstPersonWeaponFOV = 90.0f;
+    UPROPERTY(Config, EditAnywhere, BlueprintReadOnly, Category="First Person | Viewmodel", meta=(ClampMin="0.22",ClampMax="0.5"))
+    float FirstPersonWeaponDepthScale = 0.25f;
+
+    // Legacy fallback only, used when first-person presentation is disabled.
     UPROPERTY(Config, EditAnywhere, BlueprintReadOnly, Category="First Person")
     bool bHideLocalCharacterMesh = false;
     UPROPERTY(Config, EditAnywhere, BlueprintReadOnly, Category="First Person")

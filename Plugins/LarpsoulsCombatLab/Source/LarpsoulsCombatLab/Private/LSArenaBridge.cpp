@@ -1,6 +1,7 @@
 #include "LSArenaBridge.h"
 #include "LSSwordAnimInstance.h"
 #include "LSWeaponVisualSettings.h"
+#include "LSFirstPersonSwordViewModel.h"
 #include "Camera/CameraComponent.h"
 #include "Components/SkeletalMeshComponent.h"
 #include "Components/StaticMeshComponent.h"
@@ -487,6 +488,7 @@ void ULSArenaBridge::Detach()
     if(LocalInput.IsValid()&&Context)LocalInput->RemoveMappingContext(Context);
     if(Input.IsValid())for(uint32 ID:BindingHandles)Input->RemoveBindingByHandle(ID);
     BindingHandles.Reset();Context=nullptr;
+    if(ViewSword){ViewSword->ShutdownPresentation();ViewSword->DestroyComponent();ViewSword=nullptr;}
     if(Trail){Trail->DestroyComponent();Trail=nullptr;}if(ChargeLight){ChargeLight->DestroyComponent();ChargeLight=nullptr;}
     if(Sword){Sword->DestroyComponent();Sword=nullptr;}Blade=nullptr;BaseBlade=nullptr;BladeIndex=INDEX_NONE;
     if(Technique){Technique->DisableExperiment();Technique->DestroyComponent();Technique=nullptr;}
@@ -524,6 +526,18 @@ void ULSArenaBridge::SetupSword()
     Trail->SetCollisionEnabled(ECollisionEnabled::NoCollision);Trail->SetGenerateOverlapEvents(false);Trail->SetCastShadow(false);
     Trail->RegisterComponent();
     if(auto* Mat=Settings->TrailMaterial.LoadSynchronous())Trail->SetMaterial(0,Mat);
+    ViewSword=NewObject<ULSFirstPersonSwordViewModel>(C,TEXT("LS_FirstPersonSword"));
+    if(ViewSword)
+    {
+        C->AddInstanceComponent(ViewSword);
+        ViewSword->SetupAttachment(C->GetRootComponent());
+        ViewSword->InitializePresentation(Sword,C->GetMesh(),Trail);
+        ViewSword->RegisterComponent();
+        if(!ViewSword->IsRegistered())
+        {
+            ViewSword->ShutdownPresentation();ViewSword->DestroyComponent();ViewSword=nullptr;
+        }
+    }
     UpdateSword(0.f);
     UE_LOG(LogTemp,Log,TEXT("LSArena: sword attached, blade MID=%s"),Blade?TEXT("yes"):TEXT("no"));
 }
@@ -531,6 +545,7 @@ void ULSArenaBridge::UpdateSword(float DeltaTime)
 {
     (void)DeltaTime;
     auto* C=Pawn.Get();if(!State||!IsValid(Sword)||!C||!C->GetMesh())return;
+    if(ViewSword)ViewSword->SetCombatMotionActive(State->bCharging||State->AttackMontage.IsValid());
     const auto* S=GetDefault<ULSWeaponVisualSettings>();
     const FName Socket=S->HandSocket;
     if(!C->GetMesh()->DoesSocketExist(Socket)){Sword->SetVisibility(false);return;}
