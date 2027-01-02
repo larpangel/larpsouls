@@ -250,7 +250,9 @@ protected:
         ResponsiveGuard=GLSAdaptiveGuard.GetValueOnGameThread()!=0&&GLSGuardPoseResponsive.GetValueOnGameThread()!=0;
         const auto GuardTuning=larpsouls::combat::adaptive_guard::pose_tuning(ResponsiveGuard);
         GuardAssistWeight=FMath::Lerp(GuardAssistWeight,Assist?1.f:0.f,float(larpsouls::combat::animation::smooth_alpha(Dt,Assist?GuardTuning.blend:14.)));
-        if(auto* Mesh=A->GetSkelMeshComponent())GuardAssistGoal=A->AdaptiveGuardWorld.GetRelativeTransform(Mesh->GetComponentTransform());
+        GuardAssistGoal=A->AdaptiveGuardLocal;
+        A->ClashBiasAge+=FMath::Max(0.f,Dt);
+        ClashBiasOffset=A->ClashBiasLocal*larpsouls::combat::adaptive_guard::micro_envelope(A->ClashBiasAge,A->ClashBiasETA);
         if(A->SteelAge<A->SteelHold+SteelRelease)
         {
             A->SteelAge+=FMath::Max(0.f,Dt);
@@ -400,6 +402,26 @@ protected:
                 }
             }
         }
+        // One small local translation on the authored normal swing, planned once.
+        // All game contact still samples the actual evaluated pose/socket.
+        if(Attacking&&Authored&&ActionWeight>KINDA_SMALL_NUMBER&&ContactWeight<=KINDA_SMALL_NUMBER&&
+           ReactionWeight<=KINDA_SMALL_NUMBER&&!ClashBiasOffset.IsNearlyZero())
+        {
+            const auto& Bones=Output.Pose.GetBoneContainer();
+            const int32 Index=Bones.GetPoseBoneIndexForBoneName(TEXT("hand_r"));
+            if(Index!=INDEX_NONE)
+            {
+                const auto HandIndex=Bones.MakeCompactPoseIndex(FMeshPoseBoneIndex(Index));
+                if(HandIndex.GetInt()!=INDEX_NONE)
+                {
+                    FCSPose<FCompactPose> CS;CS.InitPose(Output.Pose);
+                    FTransform Goal=CS.GetComponentSpaceTransform(HandIndex);
+                    Goal.AddToTranslation(ClashBiasOffset*FMath::Clamp(ActionWeight,0.f,1.f));
+                    FTransform Reached;
+                    SteelArm(Output.Pose,0,Goal,Reached);
+                }
+            }
+        }
         // The ordinary authored guard remains the base pose. Predictive adjustment
         // is a bounded arm IK overlay only; competing steel/reaction poses win.
         if(GuardWeight>KINDA_SMALL_NUMBER&&GuardAssistWeight>KINDA_SMALL_NUMBER&&
@@ -446,6 +468,7 @@ protected:
 private:
     FTransform ContactGoal=FTransform::Identity,ContactGrip=FTransform::Identity,GuardAssistGoal=FTransform::Identity;
     float GuardAssistWeight=0.f;
+    FVector ClashBiasOffset=FVector::ZeroVector;
     bool ResponsiveGuard=false;
     UAnimSequence* ContactClip=nullptr;
     double ContactPhase=-1.,ContactPitch=0.;
@@ -524,6 +547,7 @@ void ULSSwordAnimInstance::SetSteelSource(UAnimSequence* Clip)
 {
     CancelSteelContact();
     SteelSource=Clip;
+    bClashBiasPlanned=false;ClashBiasAge=100.;ClashBiasETA=0.;ClashBiasLocal=FVector::ZeroVector;
 }
 
 void ULSSwordAnimInstance::BeginSteelContact(const FTransform& HandWorld,const FVector& OutwardWorld,float HoldSeconds,float RetreatCM,double Phase,bool bBind)
@@ -566,26 +590,58 @@ void ULSSwordAnimInstance::BeginSteelContact(const FTransform& HandWorld,const F
     bSteelBind=bBind;
     SteelAge=0.f;
 }
+bool ULSSwordAnimInstance::GetGuardReferenceHand(FTransform& OutWorld) const
+{
+    const auto* Mesh=GetSkelMeshComponent();
+    const auto* Clip=DefensePose.Get();
+    if(!Mesh||!Clip||!Clip->GetSkeleton())return false;
+    const auto& Ref=Clip->GetSkeleton()->GetReferenceSkeleton();
+    const int32 Hand=Ref.FindBoneIndex(TEXT("hand_r"));
+    if(Hand==INDEX_NONE)return false;
+    const FAnimExtractContext Context(FMath::Min(.144,double(Clip->GetPlayLength())),false);
+    FTransform Bone=FTransform::Identity;
+    for(int32 J=Hand;J!=INDEX_NONE;J=Ref.GetParentIndex(J))
+    {
+        FTransform Local=Ref.GetRefBonePose()[J];
+        Clip->GetBoneTransform(Local,FSkeletonPoseBoneIndex(J),Context,false);
+        Bone=Bone*Local;
+    }
+    const FTransform Goal=Bone*Mesh->GetComponentTransform();
+    if(Goal.ContainsNaN())return false;
+    OutWorld=Goal;return true;
+}
+bool ULSSwordAnimInstance::CanPlanClashBias() const
+{
+    if(bClashBiasPlanned||!IsAuthored()||!bAttackVisual||!SteelSource)return false;
+    const FName Clip=SteelSource->GetFName();
+    return Clip==TEXT("GS_Attack_A_Fast")||Clip==TEXT("GS_Attack_B_Fast");
+}
+void ULSSwordAnimInstance::SetClashBias(const FVector& WorldOffset,double ETA)
+{
+    auto* Mesh=GetSkelMeshComponent();
+    if(!Mesh||!CanPlanClashBias()||WorldOffset.ContainsNaN()||!FMath::IsFinite(ETA)||ETA<.055||ETA>.35)return;
+    ClashBiasLocal=Mesh->GetComponentTransform().InverseTransformVectorNoScale(WorldOffset).GetClampedToMaxSize(7.);
+    ClashBiasAge=0.;ClashBiasETA=ETA;bClashBiasPlanned=true;
+}
 void ULSSwordAnimInstance::SetAdaptiveGuardTarget(const FTransform& HandWorld,float Dt)
 {
     if(HandWorld.ContainsNaN()||!HandWorld.GetRotation().IsNormalized()||!FMath::IsFinite(Dt)||Dt<=0.f)
     {ClearAdaptiveGuardTarget();return;}
-    if(!bAdaptiveGuard)
-    {
-        auto* Mesh=GetSkelMeshComponent();
-        AdaptiveGuardWorld=Mesh?Mesh->GetSocketTransform(TEXT("hand_r"),RTS_World):HandWorld;
-    }
-    if(AdaptiveGuardWorld.ContainsNaN())AdaptiveGuardWorld=HandWorld;
+    auto* Mesh=GetSkelMeshComponent();
+    if(!Mesh){ClearAdaptiveGuardTarget();return;}
+    const FTransform Goal=HandWorld.GetRelativeTransform(Mesh->GetComponentTransform());
+    if(!bAdaptiveGuard)AdaptiveGuardLocal=Mesh->GetSocketTransform(TEXT("hand_r"),RTS_Component);
+    if(AdaptiveGuardLocal.ContainsNaN())AdaptiveGuardLocal=Goal;
     const bool Responsive=GLSGuardPoseResponsive.GetValueOnGameThread()!=0;
     const auto GuardTuning=larpsouls::combat::adaptive_guard::pose_tuning(Responsive);
     // Always interpolate from the actual evaluated hand at acquisition.
     // Slew caps avoid discontinuous target flips between authored samples.
     double A=larpsouls::combat::animation::smooth_alpha(Dt,GuardTuning.follow);
     if(Responsive)A=larpsouls::combat::adaptive_guard::pose_slew(A,Dt,
-        FVector::Dist(AdaptiveGuardWorld.GetLocation(),HandWorld.GetLocation()),
-        AdaptiveGuardWorld.GetRotation().AngularDistance(HandWorld.GetRotation()));
-    AdaptiveGuardWorld=FTransform(FQuat::Slerp(AdaptiveGuardWorld.GetRotation(),HandWorld.GetRotation(),A).GetNormalized(),
-        FMath::Lerp(AdaptiveGuardWorld.GetLocation(),HandWorld.GetLocation(),A),HandWorld.GetScale3D());
+        FVector::Dist(AdaptiveGuardLocal.GetLocation(),Goal.GetLocation()),
+        AdaptiveGuardLocal.GetRotation().AngularDistance(Goal.GetRotation()));
+    AdaptiveGuardLocal=FTransform(FQuat::Slerp(AdaptiveGuardLocal.GetRotation(),Goal.GetRotation(),A).GetNormalized(),
+        FMath::Lerp(AdaptiveGuardLocal.GetLocation(),Goal.GetLocation(),A),Goal.GetScale3D());
     bAdaptiveGuard=true;
 }
 void ULSSwordAnimInstance::SetSteelBindOffset(const FVector& Offset)

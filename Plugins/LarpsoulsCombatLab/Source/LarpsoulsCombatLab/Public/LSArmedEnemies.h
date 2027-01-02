@@ -50,7 +50,10 @@ private:
     TSharedPtr<FLSArmedBot> FindCommittedAttacker(ACharacter* Player) const;
     void PreparePlayerGuard(ACharacter* Player,float DeltaSeconds);
     void ClearPlayerGuard();
-    TWeakObjectPtr<ACharacter> GuardTrackPlayer;
+    TWeakObjectPtr<ACharacter> GuardTrackPlayer,GuardPlanEnemy;
+    uint64 GuardPlanSerial=0;
+    FTransform GuardPlanLocal=FTransform::Identity;
+    double NextGuardPlanAt=-1.;
     FTransform PreviousPlayerGuardGrip=FTransform::Identity;
     double PreviousGuardAt=-1.;
     double LastGuardPoseTrace=-100.,LastGuardPlanTrace=-100.;

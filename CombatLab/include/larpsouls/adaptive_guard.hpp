@@ -19,6 +19,16 @@ inline bool combo_continues(double elapsed,double previousDuration,double reset,
 inline bool choose_alternate(bool followup,bool nextAlternate,int predictedSide){
     return followup?nextAlternate:predictedSide==1;
 }
+// One virtual animation correction per matching pair of authored actions.
+// Smooth envelope returns to zero before the next action, never changes hit rules.
+inline double micro_envelope(double age,double eta){
+    if(!std::isfinite(age)||!std::isfinite(eta)||age<0.||eta<.055||eta>.35)return 0.;
+    const auto smooth=[](double x){x=std::clamp(x,0.,1.);return x*x*(3.-2.*x);};
+    return smooth(age/std::min(.09,eta*.75))*(1.-smooth((age-eta-.035)/.12));
+}
+inline bool latch_same(std::uint64_t target,std::uint64_t serial,std::uint64_t savedTarget,std::uint64_t savedSerial){
+    return target!=0&&target==savedTarget&&serial==savedSerial;
+}
 struct Threat{
     std::uint64_t id=0;
     double distance2=0.;

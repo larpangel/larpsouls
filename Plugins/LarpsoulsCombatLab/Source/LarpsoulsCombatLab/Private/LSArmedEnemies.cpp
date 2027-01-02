@@ -828,7 +828,7 @@ void ULSArmedEnemies::FindSteel(ACharacter* Player,uint64 Swing,const FLSBladeAr
             const auto Span=LSArmed::blade::clip(B.Duel.previous,T,LSClashOpen(B.Duel.open,B.ActiveDuration),B.Duel.close);
             // Bounded forward authored-pose forecast, diagnostic only. Actual steel
             // response is still based on the measured sweep below.
-            if(LSArmed::Clashes.GetValueOnGameThread()>=3&&Now>=B.NextForecastAt&&
+            if((LSArmed::Clashes.GetValueOnGameThread()>=3||GLSClashChoreo.GetValueOnGameThread()!=0)&&Now>=B.NextForecastAt&&
                PlayerDuration>0.&&PlayerPhase>=0.&&PlayerPhase<1.&&T>=0.&&T<1.&&
                FVector::DistSquared(P->GetActorLocation(),Player->GetActorLocation())<FMath::Square(350.))
             {
@@ -847,6 +847,29 @@ void ULSArmedEnemies::FindSteel(ACharacter* Player,uint64 Swing,const FLSBladeAr
                         if(L<R&&FutureA.Forecast(GraphA->SteelClip(),PlayerAttach,PlayerPhase,PlayerPhase+Horizon/PlayerDuration,Player->GetVelocity()*Horizon)&&
                            FutureB.Forecast(B.Graph->SteelClip(),B.Sword->GetRelativeTransform(),T,T+Horizon/B.ActiveDuration,P->GetVelocity()*Horizon))
                         {
+                            if(GLSClashChoreo.GetValueOnGameThread()!=0&&GraphA->CanPlanClashBias()&&B.Graph->CanPlanClashBias()&&
+                               LSArmed::Clear(GetWorld(),P,Player,Player->GetActorLocation(),P->GetActorLocation()))
+                            {
+                                double BestGap=14.,BestETA=0.;FVector Offset=FVector::ZeroVector;
+                                const auto V=[](const FVector& X){return c::V{X.X,X.Y,X.Z};};
+                                for(int32 J=0;J<=12;++J)
+                                {
+                                    const double U=FMath::Lerp(L,R,double(J)/12),ETA=U*Horizon;
+                                    if(ETA<.055||ETA>.35)continue;
+                                    const auto XA=FutureA.At(U),XB=FutureB.At(U);
+                                    const auto Near=c::segments(V(XA.TransformPosition(S->BladeBaseLocal)),V(XA.TransformPosition(S->BladeTipLocal)),
+                                        V(XB.TransformPosition(S->BladeBaseLocal)),V(XB.TransformPosition(S->BladeTipLocal)));
+                                    const auto Delta=Near.b-Near.a;const double Gap=Delta.length();
+                                    if(Gap<BestGap&&Gap>2.8)
+                                    {BestGap=Gap;BestETA=ETA;Offset=FVector(Delta.x,Delta.y,Delta.z)*.5;}
+                                }
+                                if(BestETA>0.)
+                                {
+                                    GraphA->SetClashBias(Offset,BestETA);B.Graph->SetClashBias(-Offset,BestETA);
+                                    LSTraceEvent(GetWorld(),TEXT("clash_choreo_plan"),Player,P,Swing,PlayerPhase,BestGap);
+                                    UE_LOG(LogLSArmed,Log,TEXT("clash choreography plan gap=%.2f eta=%.0fms (animation only)"),BestGap,BestETA*1000.);
+                                }
+                            }
                             for(int32 I=0;I<8;++I)
                             {
                                 const double A=FMath::Max(0.,L*8-I),Z=FMath::Min(1.,R*8-I);
@@ -1166,7 +1189,7 @@ void ULSArmedEnemies::ClearPlayerGuard()
 {
     if(auto* P=GuardTrackPlayer.Get())if(auto* Mesh=P->GetMesh())
         if(auto* G=Cast<ULSSwordAnimInstance>(Mesh->GetAnimInstance()))G->ClearAdaptiveGuardTarget();
-    GuardTrackPlayer.Reset();PreviousGuardAt=-1.;LastGuardPoseTrace=LastGuardPlanTrace=-100.;
+    GuardTrackPlayer.Reset();GuardPlanEnemy.Reset();GuardPlanSerial=0;NextGuardPlanAt=-1.;PreviousGuardAt=-1.;LastGuardPoseTrace=LastGuardPlanTrace=-100.;
 }
 
 TSharedPtr<FLSArmedBot> ULSArmedEnemies::FindCommittedAttacker(ACharacter* Player) const
@@ -1240,7 +1263,7 @@ void ULSArmedEnemies::PreparePlayerGuard(ACharacter* Player,float DeltaSeconds)
     LSTracePose(Player,TEXT("player_guard"),nullptr,0,0.,Current,Current.TransformPosition(S->BladeBaseLocal),Current.TransformPosition(S->BladeTipLocal),LastGuardPoseTrace);
 
     const auto Selected=FindCommittedAttacker(Player);
-    if(!Selected){Graph->ClearAdaptiveGuardTarget();return;}
+    if(!Selected){GuardPlanEnemy.Reset();GuardPlanSerial=0;Graph->ClearAdaptiveGuardTarget();return;}
     auto& B=*Selected;auto* Enemy=B.Pawn.Get();auto* M=B.Swing.Get();
     const double Phase=B.Graph->Montage_GetPosition(M)/M->GetPlayLength();
     const FTransform EnemyCurrent=LSArmed::Grip(B,S);
@@ -1248,7 +1271,25 @@ void ULSArmedEnemies::PreparePlayerGuard(ACharacter* Player,float DeltaSeconds)
     {Graph->ClearAdaptiveGuardTarget();return;}
     const auto V=[](const FVector& P){return c::V{P.X,P.Y,P.Z};};
     const auto UE=[](c::V P){return FVector(P.x,P.y,P.z);};
-    const FVector Base=Current.TransformPosition(S->BladeBaseLocal),Tip=Current.TransformPosition(S->BladeTipLocal);
+    const bool Latch=GLSGuardPlanLatch.GetValueOnGameThread()!=0;
+    const bool SamePlan=Latch&&GuardPlanEnemy.Get()==Enemy&&GuardPlanSerial==B.Duel.serial;
+    if(SamePlan)
+    {
+        // Reapply the same component-space target while the source action is live.
+        const FTransform Target=GuardPlanLocal*Mesh->GetComponentTransform();
+        if(LSArmed::Clear(World,Enemy,Player,Player->GetActorLocation(),Target.GetLocation()))
+            Graph->SetAdaptiveGuardTarget(Target,DeltaSeconds);
+        else Graph->ClearAdaptiveGuardTarget();
+    }
+    else if(!Latch||Now>=NextGuardPlanAt)
+    {
+    NextGuardPlanAt=Now+.075;
+    GuardPlanEnemy.Reset();GuardPlanSerial=0;
+    FTransform ReferenceHand=Hand;
+    if(Latch&&Graph->GetGuardReferenceHand(ReferenceHand)&&
+       (FVector::Dist(ReferenceHand.GetLocation(),Hand.GetLocation())>45.||ReferenceHand.GetRotation().AngularDistance(Hand.GetRotation())>FMath::DegreesToRadians(90.)))ReferenceHand=Hand;
+    const FTransform ReferenceGrip=Bridge->Sword->GetRelativeTransform()*ReferenceHand;
+    const FVector Base=ReferenceGrip.TransformPosition(S->BladeBaseLocal),Tip=ReferenceGrip.TransformPosition(S->BladeTipLocal);
 
     // Non-authoritative animation forecast from the current authored grip.
     // Choose a reachable future contact station, then guide the existing arm IK.
@@ -1275,11 +1316,17 @@ void ULSArmedEnemies::PreparePlayerGuard(ACharacter* Player,float DeltaSeconds)
         const double Angle=Turn.AngularDistance(FQuat::Identity);
         if(Angle>FMath::DegreesToRadians(Tuning.turn))
             Turn=FQuat::Slerp(FQuat::Identity,Turn,FMath::DegreesToRadians(Tuning.turn)/Angle).GetNormalized();
-        const FVector AdjustedStation=Hand.GetLocation()+Turn.RotateVector(UE(Pair.a)-Hand.GetLocation());
+        const FVector AdjustedStation=ReferenceHand.GetLocation()+Turn.RotateVector(UE(Pair.a)-ReferenceHand.GetLocation());
         const FVector Shift=UE(ag::limited_offset(V(UE(Pair.b)-AdjustedStation),Tuning.shift));
-        FTransform Target((Turn*Hand.GetRotation()).GetNormalized(),Hand.GetLocation()+Shift,Hand.GetScale3D());
+        FTransform Target((Turn*ReferenceHand.GetRotation()).GetNormalized(),ReferenceHand.GetLocation()+Shift,ReferenceHand.GetScale3D());
         if(LSArmed::Clear(World,Enemy,Player,Player->GetActorLocation(),Target.GetLocation()))
         {
+            if(Latch)
+            {
+                GuardPlanEnemy=Enemy;GuardPlanSerial=B.Duel.serial;
+                GuardPlanLocal=Target.GetRelativeTransform(Mesh->GetComponentTransform());
+                UE_LOG(LogLSArmed,Log,TEXT("guard plan latched %s action=%llu"),*Enemy->GetName(),static_cast<unsigned long long>(B.Duel.serial));
+            }
             Graph->SetAdaptiveGuardTarget(Target,DeltaSeconds);
             LSTraceGuardPlan(Player,Enemy,Phase,Hand,Target,BestGap,Forecast,B.Duel.serial,LastGuardPlanTrace);
 #if ENABLE_DRAW_DEBUG
@@ -1290,6 +1337,7 @@ void ULSArmedEnemies::PreparePlayerGuard(ACharacter* Player,float DeltaSeconds)
         else Graph->ClearAdaptiveGuardTarget();
     }
     else Graph->ClearAdaptiveGuardTarget();
+    }
 
     // Confirmation uses two measured world blade trajectories only. A forecast
     // never awards parry, damage reduction, bind, or hit suppression.
@@ -1327,7 +1375,7 @@ void ULSArmedEnemies::PreparePlayerGuard(ACharacter* Player,float DeltaSeconds)
         const bool Profile=Taper&&EA.valid()&&EB.valid()&&A.GetScale3D().X>0.&&X.GetScale3D().X>0.&&
             A.GetScale3D().Equals(FVector(A.GetScale3D().X),.0001)&&X.GetScale3D().Equals(FVector(X.GetScale3D().X),.0001);
         const c::Query Q{Dt/N,Lo,Hi};
-        const auto Result=c::gameplaySteel(EA,EB,Q,Profile,GLSSteelAssistRadius.GetValueOnGameThread());
+        const auto Result=c::gameplaySteel(EA,EB,Q,Profile,GLSGuardAssistRadius.GetValueOnGameThread());
         const auto H=Result.hit;
         if(Result.assisted)UE_LOG(LogLSArmed,Log,TEXT("guard measured tolerance contact %s"),*Enemy->GetName());
         if(H.status!=c::Status::Impact||H.closing<=0.)continue;

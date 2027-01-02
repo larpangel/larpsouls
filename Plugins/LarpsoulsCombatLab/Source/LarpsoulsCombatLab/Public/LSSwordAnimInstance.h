@@ -29,7 +29,10 @@ public:
     bool IsSteelBindPoseActive() const { return bSteelBind&&SteelAge<SteelHold; }
     bool HoldsGuardContactPose() const { return SteelPhase<0.&&SteelAge<SteelHold+.16f; }
     void SetSteelBindOffset(const FVector& Offset);
+    bool GetGuardReferenceHand(FTransform& OutWorld) const;
     void SetAdaptiveGuardTarget(const FTransform& HandWorld,float Dt);
+    bool CanPlanClashBias() const;
+    void SetClashBias(const FVector& WorldOffset,double ETA);
     void ClearAdaptiveGuardTarget(){bAdaptiveGuard=false;}
     void EndSteelBind(const FVector& OutwardWorld,float RetreatCM);
     void DrawSteelError() const;
@@ -51,7 +54,10 @@ private:
     FTransform SteelWorld=FTransform::Identity,SteelGrip=FTransform::Identity;
     FVector SteelOut=FVector::ZeroVector,SteelBindOffset=FVector::ZeroVector;
     bool bSteelBind=false,bAdaptiveGuard=false;
-    FTransform AdaptiveGuardWorld=FTransform::Identity;
+    FTransform AdaptiveGuardLocal=FTransform::Identity;
+    FVector ClashBiasLocal=FVector::ZeroVector;
+    double ClashBiasAge=100.,ClashBiasETA=0.;
+    bool bClashBiasPlanned=false;
     UPROPERTY(Transient) TObjectPtr<UAnimSequence> SteelSource;
     double SteelPhase=-1.,SteelPitch=0.;
     float SteelAge=1.f,SteelHold=0.f,SteelTravel=0.f;

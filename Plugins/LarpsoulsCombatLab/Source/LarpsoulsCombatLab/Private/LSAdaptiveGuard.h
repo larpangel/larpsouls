@@ -14,3 +14,10 @@ inline TAutoConsoleVariable<float> GLSSteelAssistRadius(TEXT("ls.SteelAssistRadi
     TEXT("Game-only blade contact proxy radius on tapered misses, 0 strict; capped at 4 virtual cm."));
 inline TAutoConsoleVariable<int32> GLSClashForecastMs(TEXT("ls.ClashForecastMs"),250,
     TEXT("Authored animation forecast horizon in game milliseconds, 100-350; not a hit authority."));
+
+inline TAutoConsoleVariable<float> GLSGuardAssistRadius(TEXT("ls.GuardAssistRadius"),4.f,
+    TEXT("Measured virtual guard contact margin, 0 strict to 4 units."));
+inline TAutoConsoleVariable<int32> GLSClashChoreo(TEXT("ls.ClashChoreo"),1,
+    TEXT("1 enables a small single planned authored-swing animation offset for mutual near-clashes."));
+inline TAutoConsoleVariable<int32> GLSGuardPlanLatch(TEXT("ls.GuardPlanLatch"),1,
+    TEXT("1 holds one component-space guard target per incoming action; 0 follows every prediction."));

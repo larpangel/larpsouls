@@ -146,5 +146,16 @@ int main(){
         ++safety;
     }
     std::printf("target slew, measured overlap and virtual tolerance checks=%d\n",safety);
+    int choreography=0;
+    assert(!a::latch_same(0,1,0,1)&&a::latch_same(4,1,4,1)&&!a::latch_same(4,1,4,2));
+    for(int i=0;i<100000;++i){
+        const double eta=.055+.295*q(rng),age=.6*q(rng);
+        const double w=a::micro_envelope(age,eta);
+        assert(w>=0.&&w<=1.);
+        assert(a::micro_envelope(0.,eta)==0.&&a::micro_envelope(eta,eta)>.9999);
+        assert(a::micro_envelope(eta+.16,eta)==0.);
+        ++choreography;
+    }
+    std::printf("latched pose and choreography envelope checks=%d\n",choreography);
     std::printf("adaptive outcomes=%d selection=%d bounded offsets=%d timing=%d virtual gap checks=%d and 6 fixed state checks\n",outcomes,selection,offsets,timing,geometry);
 }
