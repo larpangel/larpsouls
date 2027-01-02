@@ -32,6 +32,7 @@ bool ULSOptionsLibrary::IsValidOptions(const FLSOptions& O)
         O.SprintStaminaPerSecond>=0&&O.SprintStaminaPerSecond<=40&&
         FMath::IsFinite(O.SwordReachMultiplier)&&O.SwordReachMultiplier>=.8f&&O.SwordReachMultiplier<=1.6f&&
         FMath::IsFinite(O.SwordHitboxRadiusCM)&&O.SwordHitboxRadiusCM>=3.f&&O.SwordHitboxRadiusCM<=15.f&&
+        FMath::IsFinite(O.EnemyKnockbackCM)&&O.EnemyKnockbackCM>=0.f&&O.EnemyKnockbackCM<=200.f&&
         FMath::IsFinite(O.HealthRegenPerSecond)&&O.HealthRegenPerSecond>=0.f&&O.HealthRegenPerSecond<=2.f&&
         FMath::IsFinite(O.HealthRegenDelaySeconds)&&O.HealthRegenDelaySeconds>=0.f&&O.HealthRegenDelaySeconds<=15.f&&
         FMath::IsFinite(O.ImpactShakeIntensity) && O.ImpactShakeIntensity>=0.f && O.ImpactShakeIntensity<=2.f &&

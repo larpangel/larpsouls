@@ -143,6 +143,9 @@ TSharedRef<SWidget> ULSSettingsMenu::RebuildWidget()
         AddRow(WidgetTree,Box,TEXT("Feedback on solid scenery"),ImpactSurfaces);
         HitReaction=Number(WidgetTree,60.f,600.f,20.f);
         AddRow(WidgetTree,Box,TEXT("Ordinary hit reaction duration (ms)"),HitReaction);
+        Knockback=Number(WidgetTree,0.f,200.f,5.f);
+        AddRow(WidgetTree,Box,TEXT("Enemy knockback distance (cm)"),Knockback);
+        Add(Box,Label(WidgetTree,TEXT("Directional push on confirmed nonlethal sword hits. 65 cm default, 0 off; walls stop the push."),13,Muted));
         Add(Box,Label(WidgetTree,TEXT("Visual only; aim and damage are unchanged. Applies to the next strike."),13,Muted));
         Add(Box,Label(WidgetTree,TEXT("EXPERIMENTAL / FIRST PERSON SWORD"),13,Muted));
         FPPSwordSize=Number(WidgetTree,.4f,1.f,.02f);FPPSwordMotion=Number(WidgetTree,0.f,1.f,.05f);
@@ -191,6 +194,7 @@ TSharedRef<SWidget> ULSSettingsMenu::RebuildWidget()
         SkillFullCharge->OnValueChanged.AddDynamic(this,&ULSSettingsMenu::SkillFullChargeChanged);
         FPSLimit->OnValueChanged.AddDynamic(this,&ULSSettingsMenu::FPSLimitChanged);
         HitReaction->OnValueChanged.AddDynamic(this,&ULSSettingsMenu::HitReactionChanged);
+        Knockback->OnValueChanged.AddDynamic(this,&ULSSettingsMenu::KnockbackChanged);
         DashDistance->OnValueChanged.AddDynamic(this,&ULSSettingsMenu::DashDistanceChanged);
         DashCost->OnValueChanged.AddDynamic(this,&ULSSettingsMenu::DashCostChanged);
         MovementSpeed->OnValueChanged.AddDynamic(this,&ULSSettingsMenu::MovementSpeedChanged);
@@ -213,7 +217,7 @@ void ULSSettingsMenu::NativeConstruct()
 }
 void ULSSettingsMenu::Refresh()
 {
-    if(!SensSlider||!SensNumber||!RefDPI||!GameDPI||!Invert||!FOVNumber||!Graphics||!ImpactIntensity||!ImpactDuration||!ImpactSurfaces||!FPPSwordSize||!FPPSwordMotion||!FPPSwordRight||!FPPSwordDown||!SwordSwingVolume||!SwordImpactVolume||!SwordChargeVolume||!ChargeControls||!HudLength||!ParryWindow||!ParrySlider||!ParryStun||!ParryFeedback||!SkillMinCharge||!SkillFullCharge||!FPSLimit||!HitReaction||!SwordReach||!SwordRadius||!HealthRegen||!HealthDelay||!DashDistance||!DashCost||!MovementSpeed||!SprintSpeed||!SprintCost)return;
+    if(!SensSlider||!SensNumber||!RefDPI||!GameDPI||!Invert||!FOVNumber||!Graphics||!ImpactIntensity||!ImpactDuration||!ImpactSurfaces||!FPPSwordSize||!FPPSwordMotion||!FPPSwordRight||!FPPSwordDown||!SwordSwingVolume||!SwordImpactVolume||!SwordChargeVolume||!ChargeControls||!HudLength||!ParryWindow||!ParrySlider||!ParryStun||!ParryFeedback||!SkillMinCharge||!SkillFullCharge||!FPSLimit||!HitReaction||!SwordReach||!SwordRadius||!HealthRegen||!HealthDelay||!DashDistance||!DashCost||!MovementSpeed||!SprintSpeed||!SprintCost||!Knockback)return;
     bRefreshing=true;
     SensSlider->SetValue(FMath::Min(10.f,Draft.CS2Sensitivity));SensNumber->SetValue(Draft.CS2Sensitivity);
     RefDPI->SetValue(Draft.ReferenceDPI);GameDPI->SetValue(Draft.ActualDPI);
@@ -226,7 +230,7 @@ void ULSSettingsMenu::Refresh()
     ParryWindow->SetValue(Draft.ParryWindowMS);ParrySlider->SetValue(Draft.ParryWindowMS);
     ParryStun->SetValue(Draft.ParryStunMS);ParryFeedback->SetValue(Draft.ParryFeedbackIntensity);
     SkillMinCharge->SetValue(Draft.SkillMinimumChargeMS);SkillFullCharge->SetValue(Draft.SkillFullChargeMS);
-    FPSLimit->SetValue(Draft.MaxFPS);HitReaction->SetValue(Draft.HitReactionMS);
+    FPSLimit->SetValue(Draft.MaxFPS);HitReaction->SetValue(Draft.HitReactionMS);Knockback->SetValue(Draft.EnemyKnockbackCM);
     DashDistance->SetValue(Draft.DashDistanceCM);DashCost->SetValue(Draft.DashStaminaCost);
     MovementSpeed->SetValue(Draft.MovementSpeedMultiplier);SprintSpeed->SetValue(Draft.SprintMultiplier);SprintCost->SetValue(Draft.SprintStaminaPerSecond);
     SwordReach->SetValue(Draft.SwordReachMultiplier);SwordRadius->SetValue(Draft.SwordHitboxRadiusCM);
@@ -260,6 +264,7 @@ void ULSSettingsMenu::HudLengthChanged(float V){if(!bRefreshing&&FMath::IsFinite
 void ULSSettingsMenu::ParryWindowChanged(float V){if(!bRefreshing&&FMath::IsFinite(V)){Draft.ParryWindowMS=FMath::RoundToInt(FMath::Clamp(V,60.f,400.f));bRefreshing=true;ParryWindow->SetValue(Draft.ParryWindowMS);ParrySlider->SetValue(Draft.ParryWindowMS);bRefreshing=false;}}
 void ULSSettingsMenu::ParryStunChanged(float V){if(!bRefreshing&&FMath::IsFinite(V))Draft.ParryStunMS=FMath::RoundToInt(FMath::Clamp(V,200.f,2000.f));}
 void ULSSettingsMenu::ParryFeedbackChanged(float V){if(!bRefreshing&&FMath::IsFinite(V))Draft.ParryFeedbackIntensity=FMath::Clamp(V,0.f,1.5f);}
+void ULSSettingsMenu::KnockbackChanged(float V){if(!bRefreshing&&FMath::IsFinite(V))Draft.EnemyKnockbackCM=FMath::Clamp(V,0.f,200.f);}
 void ULSSettingsMenu::DashDistanceChanged(float V){if(!bRefreshing&&FMath::IsFinite(V))Draft.DashDistanceCM=FMath::RoundToInt(FMath::Clamp(V,100.f,700.f));}
 void ULSSettingsMenu::DashCostChanged(float V){if(!bRefreshing&&FMath::IsFinite(V))Draft.DashStaminaCost=FMath::RoundToInt(FMath::Clamp(V,0.f,40.f));}
 void ULSSettingsMenu::MovementSpeedChanged(float V){if(!bRefreshing&&FMath::IsFinite(V))Draft.MovementSpeedMultiplier=FMath::Clamp(V,.5f,2.f);}

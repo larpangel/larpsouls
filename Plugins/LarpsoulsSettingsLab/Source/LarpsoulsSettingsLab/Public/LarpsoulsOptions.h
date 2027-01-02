@@ -70,6 +70,8 @@ struct FLSOptions
     UPROPERTY(EditAnywhere, BlueprintReadWrite, Category="Experimental")
     float SwordHitboxRadiusCM = 6.5f;
     UPROPERTY(EditAnywhere, BlueprintReadWrite, Category="Experimental")
+    float EnemyKnockbackCM = 65.f;
+    UPROPERTY(EditAnywhere, BlueprintReadWrite, Category="Experimental")
     float HealthRegenPerSecond = .25f;
     UPROPERTY(EditAnywhere, BlueprintReadWrite, Category="Experimental")
     float HealthRegenDelaySeconds = 4.f;

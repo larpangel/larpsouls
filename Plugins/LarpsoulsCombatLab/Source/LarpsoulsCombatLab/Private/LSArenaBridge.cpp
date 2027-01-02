@@ -23,6 +23,8 @@
 #include "larpsouls/target_and_movement.hpp"
 #include "larpsouls/blade_sweep.hpp"
 #include "larpsouls/sword_defense.hpp"
+#include "larpsouls/knockback.hpp"
+#include "GameFramework/RootMotionSource.h"
 #include "EnhancedInputComponent.h"
 #include "EnhancedInputSubsystems.h"
 #include "InputAction.h"
@@ -936,6 +938,32 @@ void ULSArenaBridge::StopSlash()
     State->HitActors.Reset();State->SkillLedger.Reset();State->bPreviousBladeValid=false;
 }
 namespace {
+void ApplyEnemyKnockback(AActor* Target,AActor* Causer,const FVector& Impulse)
+{
+    using namespace larpsouls::combat::knockback;
+    auto* Enemy=Cast<ACharacter>(Target);
+    if(!IsValid(Enemy)||!IsValid(Causer)||!Living(Enemy))return;
+    auto* Move=Enemy->GetCharacterMovement();
+    if(!Move||!Move->IsMovingOnGround())return;
+    const double CM=distance(ULSOptionsLibrary::LoadOptions().EnemyKnockbackCM);
+    if(CM<=0.)return;
+    FVector Direction=Impulse.GetSafeNormal2D();
+    if(Direction.IsNearlyZero())Direction=(Enemy->GetActorLocation()-Causer->GetActorLocation()).GetSafeNormal2D();
+    if(Direction.ContainsNaN()||Direction.IsNearlyZero())return;
+    const FName Name(TEXT("LSEnemyKnockback"));
+    // Do not replace unrelated movement sources, and never stack our own push.
+    if(Move->GetRootMotionSource(Name).IsValid())Move->RemoveRootMotionSource(Name);
+    else if(Move->HasRootMotionSources())return;
+    auto Source=MakeShared<FRootMotionSource_ConstantForce>();
+    Source->InstanceName=Name;Source->Priority=490;
+    Source->AccumulateMode=ERootMotionAccumulateMode::Override;
+    Source->Duration=float(duration);
+    Source->Force=Direction*(CM/duration);
+    Source->FinishVelocityParams.Mode=ERootMotionFinishVelocityMode::ClampVelocity;
+    Source->FinishVelocityParams.ClampVelocity=Move->GetMaxSpeed();
+    if(Move->ApplyRootMotionSource(Source))
+        UE_LOG(LogTemp,Log,TEXT("LSKnockback: %s requested %.0f cm direction %s"),*Enemy->GetName(),CM,*Direction.ToCompactString());
+}
 bool ApplySwordDamage(AActor* Target,AActor* Causer,float Damage,const FVector& Location,const FVector& Impulse)
 {
     if(!IsValid(Target)||!IsValid(Causer)||Target==Causer||!BladeTargetAlive(Target))return false;
@@ -960,7 +988,15 @@ bool ApplySwordDamage(AActor* Target,AActor* Causer,float Damage,const FVector& 
         }
     }
     if(Matched!=4)return false;
-    Target->ProcessEvent(F,Data);ULSHealthRegeneration::NoteCombat(Causer);return true;
+    const bool bEnemy=HasClass(Target,TEXT("BP_CombatEnemy_C"));
+    const auto Before=bEnemy?BladeHP(Target):TOptional<double>{};
+    Target->ProcessEvent(F,Data);
+    if(bEnemy&&Before.IsSet()&&IsValid(Target)&&Living(Target))
+    {
+        const auto After=BladeHP(Target);
+        if(After.IsSet()&&After.GetValue()<Before.GetValue())ApplyEnemyKnockback(Target,Causer,Impulse);
+    }
+    ULSHealthRegeneration::NoteCombat(Causer);return true;
 }
 }
 void ULSArenaBridge::TechniqueBoundary(ELSCombatEvent Kind,int64 ActionID)
@@ -1231,7 +1267,21 @@ void ULSArenaBridge::UpdateSlash(float DeltaTime)
             // a discrete phase-gated RegisterValidatedHit would drop the
             // closing part of a valid frame again.
             const float Damage=State->bSkillSwing?S->SkillDamage:S->NormalDamage;
-            const FVector Impulse=(T->GetActorLocation()-Body.GetLocation()).GetSafeNormal()*150.f;
+            const FVector Away=T->GetActorLocation()-Body.GetLocation();
+            FVector Impulse=Away.GetSafeNormal()*150.f;
+            if(HasClass(T,TEXT("BP_CombatEnemy_C")))
+            {
+                // Estimate the local contact station's true movement in the
+                // sampled active interval, not a fixed screen-side direction.
+                const FVector Axis=Tip-Base;
+                const double Along=Axis.SizeSquared()>1e-6?FMath::Clamp(FVector::DotProduct(Point-Base,Axis)/Axis.SizeSquared(),0.,1.):.5;
+                const FVector Local=FMath::Lerp(State->BladeBaseLocal,State->BladeTipLocal,Along);
+                const double H=FMath::Max(.001,(Interval->end-Interval->begin)/FMath::Max(1,Steps));
+                const FVector Tangent=Blend(Prev,Current,FMath::Min(Interval->end,Alpha+H)).TransformPosition(Local)-
+                    Blend(Prev,Current,FMath::Max(Interval->begin,Alpha-H)).TransformPosition(Local);
+                const auto Direction=larpsouls::combat::knockback::melee({Away.X,Away.Y},{Tangent.X,Tangent.Y});
+                Impulse=FVector(Direction.x,Direction.y,0.)*150.;
+            }
             const TOptional<double> Before=Diag.Mode?BladeHP(T):TOptional<double>{};
             if(ApplySwordDamage(T,Pawn.Get(),Damage,Point,Impulse))
             {

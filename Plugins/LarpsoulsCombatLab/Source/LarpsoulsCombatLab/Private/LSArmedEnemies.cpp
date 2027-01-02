@@ -213,6 +213,7 @@ void Release(FLSArmedBot& B,bool Resume)
     P->bUseControllerRotationYaw=B.OldControllerYaw;
     if (auto* Move=P->GetCharacterMovement())
     {
+        Move->RemoveRootMotionSource(FName(TEXT("LSEnemyKnockback")));
         Move->bOrientRotationToMovement=B.OldOrient;
         Move->bUseControllerDesiredRotation=B.OldDesired;
     }
