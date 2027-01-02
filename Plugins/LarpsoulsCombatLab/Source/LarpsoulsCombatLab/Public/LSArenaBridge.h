@@ -8,6 +8,8 @@ class UEnhancedInputComponent;
 class UEnhancedInputLocalPlayerSubsystem;
 class UInputMappingContext;
 class ULarpsoulsTechniqueComponent;
+class UStaticMeshComponent;
+class UMaterialInstanceDynamic;
 struct FLSArenaRuntime;
 struct FLSArenaRuntimeDeleter { void operator()(FLSArenaRuntime* Ptr) const; };
 
@@ -36,6 +38,8 @@ private:
     void ClearInputs();
     void UpdateSprint(float DeltaTime);
     void UpdateLock(float DeltaTime);
+    void SetupSword();
+    void UpdateSword(float DeltaTime);
     UFUNCTION() void NormalAttack();
     UFUNCTION() void ParryPreview();
     UFUNCTION() void ChargeStarted();
@@ -48,6 +52,9 @@ private:
     TWeakObjectPtr<UEnhancedInputLocalPlayerSubsystem> LocalInput;
     UPROPERTY(Transient) TObjectPtr<UInputMappingContext> Context;
     UPROPERTY(Transient) TObjectPtr<ULarpsoulsTechniqueComponent> Technique;
+    UPROPERTY(Transient) TObjectPtr<UStaticMeshComponent> Sword;
+    UPROPERTY(Transient) TObjectPtr<UMaterialInstanceDynamic> Blade;
     TArray<uint32> BindingHandles;
 };
+
 

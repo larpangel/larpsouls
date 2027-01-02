@@ -1,4 +1,10 @@
 #include "LSArenaBridge.h"
+#include "LSWeaponVisualSettings.h"
+#include "Camera/CameraComponent.h"
+#include "Components/SkeletalMeshComponent.h"
+#include "Components/StaticMeshComponent.h"
+#include "Engine/StaticMesh.h"
+#include "Materials/MaterialInstanceDynamic.h"
 #include "LarpsoulsTechniqueComponent.h"
 #include "larpsouls/target_and_movement.hpp"
 #include "EnhancedInputComponent.h"
@@ -79,6 +85,8 @@ struct FLSArenaRuntime
     float BaseSpeed=0.f,OurSpeed=0.f,SpendSeconds=0.f;
     double LockRemainder=0.0;
     bool bSprintActive=false,bInputsBlocked=false,bNormalHeld=false;
+    bool bCharging=false,bSkillSwing=false;
+    float SwingTime=-1.f,SkillFraction=0.f;
 };
 void FLSArenaRuntimeDeleter::operator()(FLSArenaRuntime* Ptr) const { delete Ptr; }
 ULSArenaBridge::ULSArenaBridge()=default;
@@ -131,6 +139,7 @@ bool ULSArenaBridge::Attach(APlayerController* PC,ACharacter* C)
     Bind(EKeys::Q,&ULSArenaBridge::LockDown,nullptr);
     FModifyContextOptions Opt;Opt.bIgnoreAllPressedKeysUntilRelease=true;
     Sub->AddMappingContext(Context,100,Opt);
+    SetupSword();
     Hint(TEXT("Combat Lab: Ctrl sprint | Shift evade | Q lock | hold RMB + LMB"));
     return true;
 }
@@ -168,17 +177,19 @@ void ULSArenaBridge::SprintDown(){if(State&&AliveAndControlled())State->Sprint.c
 void ULSArenaBridge::SprintUp(){if(State)State->Sprint.ctrl_edge(false);}
 void ULSArenaBridge::NormalAttack()
 {
-    if(State&&AliveAndControlled()){State->bNormalHeld=Call(Pawn.Get(),TEXT("touchcomboattackstart"));}
+    if(State&&AliveAndControlled()){State->bNormalHeld=Call(Pawn.Get(),TEXT("touchcomboattackstart"));if(State->bNormalHeld){State->SwingTime=0.f;State->bSkillSwing=false;}}
 }
 void ULSArenaBridge::ParryPreview(){if(CanMobility())Hint(TEXT("Parry input (timing preview; no damage block yet)"),FColor::Yellow);}
-void ULSArenaBridge::ChargeStarted(){if(CanMobility())Hint(TEXT("Charging sword skill"),FColor::Cyan);else if(Technique)Technique->Interrupt();}
-void ULSArenaBridge::ChargeCancelled(){Hint(TEXT("Charge cancelled"));}
+void ULSArenaBridge::ChargeStarted(){if(CanMobility()&&State){State->bCharging=true;Hint(TEXT("Charging sword skill"),FColor::Cyan);}else if(Technique)Technique->Interrupt();}
+void ULSArenaBridge::ChargeCancelled(){if(State)State->bCharging=false;Hint(TEXT("Charge cancelled"));}
 void ULSArenaBridge::SkillAccepted(float Fraction)
 {
+    if(State)State->bCharging=false;
     if(!AliveAndControlled()||Bool(Pawn.Get(),TEXT("isattacking"))||Bool(Pawn.Get(),TEXT("ischargingattack")))return;
     if(Call(Pawn.Get(),TEXT("touchchargedattackstart")))
     {
         Call(Pawn.Get(),TEXT("touchchargedattackend"));
+        if(State){State->SwingTime=0.f;State->bSkillSwing=true;State->SkillFraction=Fraction;}
         Hint(FString::Printf(TEXT("Sword skill %.0f%% | stamina %.0f"),100*Fraction,Technique->GetStaminaPoints()),FColor::Cyan);
     }
 }
@@ -248,6 +259,7 @@ void ULSArenaBridge::ClearInputs()
     if(!State)return;
     if(Technique)Technique->ResetAfterInputFlush();
     State->Mouse.Reset();State->Sprint.reset_after_input_flush();
+    State->bCharging=false;State->SwingTime=-1.f;UpdateSword(0.f);
     State->Lock.clear();State->Target.Reset();
     if(State->bNormalHeld){Call(Pawn.Get(),TEXT("touchcomboattackend"));State->bNormalHeld=false;}
     UpdateSprint(0.f);
@@ -279,7 +291,7 @@ void ULSArenaBridge::Tick(float DeltaTime)
         }
         Q.Reset();
     }
-    UpdateSprint(DeltaTime);UpdateLock(DeltaTime);
+    UpdateSprint(DeltaTime);UpdateLock(DeltaTime);UpdateSword(DeltaTime);
 }
 void ULSArenaBridge::Detach()
 {
@@ -287,8 +299,78 @@ void ULSArenaBridge::Detach()
     if(LocalInput.IsValid()&&Context)LocalInput->RemoveMappingContext(Context);
     if(Input.IsValid())for(uint32 ID:BindingHandles)Input->RemoveBindingByHandle(ID);
     BindingHandles.Reset();Context=nullptr;
+    if(Sword){Sword->DestroyComponent();Sword=nullptr;}Blade=nullptr;
     if(Technique){Technique->DisableExperiment();Technique->DestroyComponent();Technique=nullptr;}
     State.Reset();Pawn.Reset();Controller.Reset();Input.Reset();LocalInput.Reset();
 }
 void ULSArenaBridge::Deinitialize(){Detach();Super::Deinitialize();}
 
+
+void ULSArenaBridge::SetupSword()
+{
+    auto* C=Pawn.Get();if(!C||!C->GetMesh())return;
+    const auto* Settings=GetDefault<ULSWeaponVisualSettings>();
+    UStaticMesh* Mesh=Settings->SwordMesh.LoadSynchronous();
+    if(!Mesh){UE_LOG(LogTemp,Warning,TEXT("LSArena: sword mesh not imported; see PLAYABLE-ARENA.md"));return;}
+    Sword=NewObject<UStaticMeshComponent>(C,TEXT("LS_ReplaceableSword"));
+    C->AddInstanceComponent(Sword);
+    Sword->SetStaticMesh(Mesh);
+    Sword->SetCollisionEnabled(ECollisionEnabled::NoCollision);
+    Sword->SetGenerateOverlapEvents(false);
+    Sword->SetMobility(EComponentMobility::Movable);
+    Sword->SetupAttachment(C->GetMesh(),Settings->HandSocket);
+    Sword->RegisterComponent();
+    if(UMaterialInterface* Material=Settings->ChargeBladeMaterial.LoadSynchronous())
+    {
+        const int32 Slot=Sword->GetMaterialIndex(Settings->BladeSlot);
+        if(Slot!=INDEX_NONE)Blade=Sword->CreateDynamicMaterialInstance(Slot,Material);
+    }
+    UpdateSword(0.f);
+    UE_LOG(LogTemp,Log,TEXT("LSArena: sword attached, blade MID=%s"),Blade?TEXT("yes"):TEXT("no"));
+}
+void ULSArenaBridge::UpdateSword(float DeltaTime)
+{
+    auto* C=Pawn.Get();if(!State||!IsValid(Sword)||!C||!C->GetMesh())return;
+    const auto* S=GetDefault<ULSWeaponVisualSettings>();
+    USceneComponent* Parent=C->GetMesh();FName Socket=S->HandSocket;
+    bool bFirst=false;
+    if(C->GetMesh()->bOwnerNoSee)
+    {
+        TInlineComponentArray<UCameraComponent*> Cameras(C);
+        for(auto* Cam:Cameras)if(IsValid(Cam)&&Cam->IsActive())
+        {Parent=Cam;Socket=NAME_None;bFirst=true;break;}
+    }
+    if(!bFirst&&!C->GetMesh()->DoesSocketExist(Socket)){Sword->SetVisibility(false);return;}
+    Sword->SetVisibility(true);
+    if(Sword->GetAttachParent()!=Parent||Sword->GetAttachSocketName()!=Socket)
+        Sword->AttachToComponent(Parent,FAttachmentTransformRules::SnapToTargetNotIncludingScale,Socket);
+    FVector Pos=bFirst?S->ViewOffset:S->HandOffset;
+    FRotator Rot=bFirst?S->ViewRotation:S->HandRotation;
+    float Glow=0.f;
+    if(State->bCharging&&Technique)
+    {
+        const float P=FMath::Clamp(Technique->GetChargeFraction(),0.f,1.f);
+        Glow=S->MaxGlow*(.15f+.85f*P);
+        if(bFirst){Pos+=FVector(-12*P,8*P,7*P);Rot+=FRotator(-30*P,15*P,12*P);}
+        else Rot+=FRotator(0,0,15*P);
+    }
+    if(State->SwingTime>=0.f)
+    {
+        const float Length=FMath::Max(.1f,State->bSkillSwing?S->SkillSwingSeconds:S->NormalSwingSeconds);
+        const float T=FMath::Clamp(State->SwingTime/Length,0.f,1.f);
+        const float Arc=FMath::Sin(PI*T);
+        const float Sweep=FMath::Sin(2.f*PI*T);
+        if(bFirst)
+        {
+            Pos+=FVector(18*Arc,-38*Arc,12*Sweep);
+            Rot+=FRotator(-40*Arc,State->bSkillSwing?-90*Sweep:-55*Sweep,55*Arc);
+        }
+        else Rot+=FRotator(0,0,State->bSkillSwing?25*Sweep:10*Sweep);
+        if(State->bSkillSwing)Glow=FMath::Max(Glow,S->MaxGlow*FMath::Max(.35f,State->SkillFraction)*Arc);
+        State->SwingTime+=FMath::Max(0.f,DeltaTime);
+        if(State->SwingTime>=Length)State->SwingTime=-1.f;
+    }
+    Sword->SetRelativeLocationAndRotation(Pos,Rot);
+    Sword->SetRelativeScale3D(FVector(bFirst?S->ViewScale:S->HandScale));
+    if(Blade)Blade->SetScalarParameterValue(TEXT("GlowStrength"),Glow);
+}
