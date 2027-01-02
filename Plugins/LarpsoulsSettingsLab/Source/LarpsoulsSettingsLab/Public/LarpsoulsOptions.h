@@ -27,6 +27,13 @@ struct FLSOptions
     float FOV = 90.0f;
     UPROPERTY(EditAnywhere, BlueprintReadWrite, Category="Graphics")
     ELSGraphicsProfile GraphicsProfile = ELSGraphicsProfile::Laptop;
+    // Visual-only, local camera impact settings. Zero intensity disables the effect.
+    UPROPERTY(EditAnywhere, BlueprintReadWrite, Category="Experimental")
+    float ImpactShakeIntensity = 0.65f;
+    UPROPERTY(EditAnywhere, BlueprintReadWrite, Category="Experimental")
+    int32 ImpactShakeDurationMS = 130;
+    UPROPERTY(EditAnywhere, BlueprintReadWrite, Category="Experimental")
+    bool bImpactShakeOnSurfaces = true;
 };
 
 // Intent-only user preferences. These are not a claim that the existing

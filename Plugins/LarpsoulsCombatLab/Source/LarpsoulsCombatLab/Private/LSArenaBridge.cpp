@@ -1,6 +1,9 @@
 #include "LSArenaBridge.h"
 #include "LSSwordAnimInstance.h"
 #include "LSWeaponVisualSettings.h"
+#include "LSImpactCameraModifier.h"
+#include "LarpsoulsOptions.h"
+#include "Camera/PlayerCameraManager.h"
 #include "Camera/CameraComponent.h"
 #include "Components/SkeletalMeshComponent.h"
 #include "Components/StaticMeshComponent.h"
@@ -97,6 +100,14 @@ bool BladeTargetAlive(AActor* T)
         return false;
     }
     return Living(T);
+}
+ULSImpactCameraModifier* ImpactModifier(APlayerController* PC,bool bCreate)
+{
+    if(!IsValid(PC)||!IsValid(PC->PlayerCameraManager))return nullptr;
+    auto* Manager=PC->PlayerCameraManager.Get();
+    auto* Modifier=Cast<ULSImpactCameraModifier>(Manager->FindCameraModifierByClass(ULSImpactCameraModifier::StaticClass()));
+    if(!Modifier&&bCreate)Modifier=Cast<ULSImpactCameraModifier>(Manager->AddNewCameraModifier(ULSImpactCameraModifier::StaticClass()));
+    return Modifier;
 }
 void Hint(const FString& Text,FColor Color=FColor::Silver)
 {
@@ -247,6 +258,9 @@ struct FLSArenaRuntime
     FVector BladeBaseLocal=FVector(0,0,13),BladeTipLocal=FVector(0,0,90);
     float SweepRadius=5.f;
     FBladeDiag BladeDiag;
+    float ImpactShakeIntensity=0.f,ImpactShakeSeconds=.13f;
+    bool bImpactShakeOnSurfaces=false,bImpactFeedbackSent=false;
+    int32 SurfaceProbeCount=0;
     TWeakObjectPtr<UAnimMontage> AttackMontage,GuardMontage;
     bool bGuardCharging=false,bEnergyActive=false,bRotationOverride=false,bOldOrient=false,bOldUseYaw=false;
     TArray<FTrailSample> TrailSamples;
@@ -441,6 +455,7 @@ void ULSArenaBridge::ClearInputs()
     if(!State)return;
     if(Technique)Technique->ResetAfterInputFlush();
     State->Mouse.Reset();State->Sprint.reset_after_input_flush();
+    if(auto* Impact=ImpactModifier(Controller.Get(),false))Impact->ResetPulse();
     State->bCharging=false;State->BladeDiag.StopReason=TEXT("input_flush");StopSlash();StopGuard();State->TrailSamples.Reset();UpdateTrail(0.f);UpdateSword(0.f);
     State->Lock.clear();State->Target.Reset();
     if(State->bNormalHeld){Call(Pawn.Get(),TEXT("touchcomboattackend"));State->bNormalHeld=false;}
@@ -579,6 +594,11 @@ bool ULSArenaBridge::StartSlash(bool bSkill,float Fraction)
     if(!Montage)return false;
     State->AttackMontage=Montage;State->bSkillSwing=bSkill;State->SkillFraction=Fraction;
     State->BladeDiag=FBladeDiag{};State->BladeDiag.Mode=BladeDiagMode();
+    const FLSOptions Options=ULSOptionsLibrary::LoadOptions();
+    State->ImpactShakeIntensity=Options.ImpactShakeIntensity;
+    State->ImpactShakeSeconds=Options.ImpactShakeDurationMS/1000.f;
+    State->bImpactShakeOnSurfaces=Options.bImpactShakeOnSurfaces;
+    State->bImpactFeedbackSent=false;State->SurfaceProbeCount=0;
     if(State->BladeDiag.Mode){State->BladeDiag.ClipName=Sequence->GetPathName();State->BladeDiag.ClipLength=Montage->GetPlayLength();}
     if(auto* A=Cast<ULSSwordAnimInstance>(Anim))A->SetCombatVisualState(State->bSprintActive,false,true);
     State->SwingDuration=Duration;State->ActiveOpen=Open;State->ActiveClose=Close;
@@ -820,6 +840,17 @@ void ULSArenaBridge::UpdateSlash(float DeltaTime)
     };
 
     auto* Original=State.Get();
+    // A single cosmetic pulse per montage: never multiply shake by samples or targets.
+    auto ImpactFeedback=[&](const TCHAR* Kind)
+    {
+        if(State->bImpactFeedbackSent||State->ImpactShakeIntensity<=0.f)return;
+        State->bImpactFeedbackSent=true;
+        if(auto* Modifier=ImpactModifier(Controller.Get(),true))
+        {
+            Modifier->Trigger(State->ImpactShakeIntensity,State->ImpactShakeSeconds,State->bSkillSwing);
+            UE_LOG(LogTemp,Log,TEXT("LSArena: impact shake %s intensity=%.2f duration=%.0fms"),Kind,State->ImpactShakeIntensity,State->ImpactShakeSeconds*1000.f);
+        }
+    };
     for(int32 Step=0;Step<=Steps;++Step)
     {
         const double Alpha=FMath::Lerp(Interval->begin,Interval->end,static_cast<double>(Step)/Steps);
@@ -881,7 +912,15 @@ void ULSArenaBridge::UpdateSlash(float DeltaTime)
             if(!IsValid(T)){Diag.Note(EBladeDiagReason::Invalid,Hit,SamplePos,Point);continue;}
             if(T==Pawn.Get()){Diag.Note(EBladeDiagReason::Self,Hit,SamplePos,Point);continue;}
             if(State->HitActors.Contains(T)){Diag.Note(EBladeDiagReason::Dedup,Hit,SamplePos,Point);continue;}
-            if(!BladeDamageable(T)){Diag.Note(EBladeDiagReason::UnknownClass,Hit,SamplePos,Point);continue;}
+            if(!BladeDamageable(T))
+            {
+                const auto* C=Hit.GetComponent();
+                if(State->bImpactShakeOnSurfaces&&IsValid(C)&&
+                   (C->GetCollisionObjectType()==ECC_WorldDynamic||C->GetCollisionObjectType()==ECC_PhysicsBody)&&
+                   C->GetCollisionResponseToChannel(ECC_Visibility)==ECR_Block)
+                    ImpactFeedback(TEXT("solid prop")); // cosmetic; still rejected for damage
+                Diag.Note(EBladeDiagReason::UnknownClass,Hit,SamplePos,Point);continue;
+            }
             if(!BladeTargetAlive(T))
             {
                 if(Diag.Mode)Diag.Note(BladeHP(T).IsSet()?EBladeDiagReason::Dead:EBladeDiagReason::MissingHP,Hit,SamplePos,Point);
@@ -908,12 +947,29 @@ void ULSArenaBridge::UpdateSlash(float DeltaTime)
             {
                 if(State.Get()!=Original||!State->AttackMontage.IsValid())return;
                 State->HitActors.Add(T);HadAccepted=true;
+                ImpactFeedback(TEXT("damageable"));
                 if(Diag.Mode)Diag.Note(EBladeDiagReason::Accepted,Hit,SamplePos,Point,FString::Printf(TEXT("dispatchedDamage=%.2f hpBefore=%s hpAfter=%s"),
                     Damage,*BladeHPText(Before),*BladeHPText(BladeHP(T))));
                 UE_LOG(LogTemp,Log,TEXT("LSArena: blade swept hit %s damage %.1f"),*T->GetName(),Damage);
             }
             else if(State.Get()==Original&&State->AttackMontage.IsValid())Diag.Note(EBladeDiagReason::DispatchRejected,Hit,SamplePos,Point);
             if(State.Get()!=Original||!State->AttackMontage.IsValid())return;
+        }
+        // Optional scenery contact probe: same blade and active interval, bounded
+        // to 24 static sweeps, no object mask or hit dispatch changes.
+        // A rejected damageable or unrelated sight blocker alone never shakes.
+        if(!State->bImpactFeedbackSent&&State->bImpactShakeOnSurfaces&&State->ImpactShakeIntensity>0.f&&
+           State->SurfaceProbeCount<24&&(Step%FMath::Max(1,Steps/4)==0||Step==Steps))
+        {
+            ++State->SurfaceProbeCount;
+            FHitResult Solid;
+            FCollisionObjectQueryParams StaticObjects;StaticObjects.AddObjectTypesToQuery(ECC_WorldStatic);
+            if(GetWorld()->SweepSingleByObjectType(Solid,Base,Tip,FQuat::Identity,StaticObjects,Sphere,Q))
+            {
+                const auto* Component=Solid.GetComponent();
+                if(IsValid(Component)&&Component->GetCollisionResponseToChannel(ECC_Visibility)==ECR_Block)
+                    ImpactFeedback(TEXT("scenery"));
+            }
         }
         // Closed = gray; queried open = cyan (empty), yellow (rejected
         // candidates), red (wall veto), green (damage dispatch).

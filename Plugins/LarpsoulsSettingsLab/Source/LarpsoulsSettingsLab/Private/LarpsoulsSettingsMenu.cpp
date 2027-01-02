@@ -74,7 +74,15 @@ TSharedRef<SWidget> ULSSettingsMenu::RebuildWidget()
         Add(Box,Label(WidgetTree,TEXT("DISPLAY"),13,Muted));
         Graphics=WidgetTree->ConstructWidget<UComboBoxString>();Graphics->AddOption(TEXT("Laptop"));Graphics->AddOption(TEXT("Cinematic"));
         AddRow(WidgetTree,Box,TEXT("Requested graphics profile"),Graphics);
-        Status=Label(WidgetTree,TEXT("Mouse profile applies when the precision mapping is installed. FOV and graphics remain draft."),13,Muted);Add(Box,Status);
+        Add(Box,Label(WidgetTree,TEXT("EXPERIMENTAL / COMBAT FEEDBACK"),13,Muted));
+        ImpactIntensity=Number(WidgetTree,0.f,2.f,.05f);
+        ImpactDuration=Number(WidgetTree,60.f,250.f,10.f);
+        ImpactSurfaces=WidgetTree->ConstructWidget<UCheckBox>();
+        AddRow(WidgetTree,Box,TEXT("Impact shake strength (0 = off)"),ImpactIntensity);
+        AddRow(WidgetTree,Box,TEXT("Impact shake duration (ms)"),ImpactDuration);
+        AddRow(WidgetTree,Box,TEXT("Shake on solid scenery"),ImpactSurfaces);
+        Add(Box,Label(WidgetTree,TEXT("Visual only; aim and damage are unchanged. Applies to the next strike."),13,Muted));
+        Status=Label(WidgetTree,TEXT("Mouse and impact feedback settings apply immediately. Graphics remains draft."),13,Muted);Add(Box,Status);
         auto* Actions=WidgetTree->ConstructWidget<UHorizontalBox>();
         auto* ResetButton=WidgetTree->ConstructWidget<UButton>();ResetButton->AddChild(Label(WidgetTree,TEXT("RESET DRAFT"),14,Text));Actions->AddChildToHorizontalBox(ResetButton)->SetSize(FSlateChildSize(ESlateSizeRule::Fill));
         auto* ApplyButton=WidgetTree->ConstructWidget<UButton>();ApplyButton->SetBackgroundColor(FLinearColor(.20f,.34f,.16f));ApplyButton->AddChild(Label(WidgetTree,TEXT("APPLY"),14,Text));Actions->AddChildToHorizontalBox(ApplyButton)->SetSize(FSlateChildSize(ESlateSizeRule::Fill));Add(Box,Actions);
@@ -85,6 +93,9 @@ TSharedRef<SWidget> ULSSettingsMenu::RebuildWidget()
         GameDPI->OnValueChanged.AddDynamic(this,&ULSSettingsMenu::GameDPIChanged);
         FOVNumber->OnValueChanged.AddDynamic(this,&ULSSettingsMenu::FOVChanged);
         Invert->OnCheckStateChanged.AddDynamic(this,&ULSSettingsMenu::InvertChanged);
+        ImpactIntensity->OnValueChanged.AddDynamic(this,&ULSSettingsMenu::ImpactIntensityChanged);
+        ImpactDuration->OnValueChanged.AddDynamic(this,&ULSSettingsMenu::ImpactDurationChanged);
+        ImpactSurfaces->OnCheckStateChanged.AddDynamic(this,&ULSSettingsMenu::ImpactSurfacesChanged);
         Graphics->OnSelectionChanged.AddDynamic(this,&ULSSettingsMenu::GraphicsChanged);
         ResetButton->OnClicked.AddDynamic(this,&ULSSettingsMenu::ResetOptions);
         ApplyButton->OnClicked.AddDynamic(this,&ULSSettingsMenu::ApplyOptions);
@@ -97,11 +108,12 @@ void ULSSettingsMenu::NativeConstruct()
 }
 void ULSSettingsMenu::Refresh()
 {
-    if(!SensSlider||!SensNumber||!RefDPI||!GameDPI||!Invert||!FOVNumber||!Graphics)return;
+    if(!SensSlider||!SensNumber||!RefDPI||!GameDPI||!Invert||!FOVNumber||!Graphics||!ImpactIntensity||!ImpactDuration||!ImpactSurfaces)return;
     bRefreshing=true;
     SensSlider->SetValue(FMath::Min(10.f,Draft.CS2Sensitivity));SensNumber->SetValue(Draft.CS2Sensitivity);
     RefDPI->SetValue(Draft.ReferenceDPI);GameDPI->SetValue(Draft.ActualDPI);
     Invert->SetIsChecked(Draft.bInvertY);FOVNumber->SetValue(Draft.FOV);
+    ImpactIntensity->SetValue(Draft.ImpactShakeIntensity);ImpactDuration->SetValue(Draft.ImpactShakeDurationMS);ImpactSurfaces->SetIsChecked(Draft.bImpactShakeOnSurfaces);
     Graphics->SetSelectedOption(Draft.GraphicsProfile==ELSGraphicsProfile::Laptop?TEXT("Laptop"):TEXT("Cinematic"));
     bRefreshing=false;RefreshMatch();
 }
@@ -116,9 +128,12 @@ void ULSSettingsMenu::RefDPIChanged(float V){if(!bRefreshing&&FMath::IsFinite(V)
 void ULSSettingsMenu::GameDPIChanged(float V){if(!bRefreshing&&FMath::IsFinite(V)){Draft.ActualDPI=FMath::RoundToInt(FMath::Clamp(V,100.f,32000.f));RefreshMatch();}}
 void ULSSettingsMenu::FOVChanged(float V){if(!bRefreshing&&FMath::IsFinite(V))Draft.FOV=FMath::Clamp(V,60.f,120.f);}
 void ULSSettingsMenu::InvertChanged(bool V){if(!bRefreshing)Draft.bInvertY=V;}
+void ULSSettingsMenu::ImpactIntensityChanged(float V){if(!bRefreshing&&FMath::IsFinite(V))Draft.ImpactShakeIntensity=FMath::Clamp(V,0.f,2.f);}
+void ULSSettingsMenu::ImpactDurationChanged(float V){if(!bRefreshing&&FMath::IsFinite(V))Draft.ImpactShakeDurationMS=FMath::RoundToInt(FMath::Clamp(V,60.f,250.f));}
+void ULSSettingsMenu::ImpactSurfacesChanged(bool V){if(!bRefreshing)Draft.bImpactShakeOnSurfaces=V;}
 void ULSSettingsMenu::GraphicsChanged(FString Item,ESelectInfo::Type SelectionType){(void)SelectionType;if(!bRefreshing)Draft.GraphicsProfile=Item==TEXT("Cinematic")?ELSGraphicsProfile::Cinematic:ELSGraphicsProfile::Laptop;}
 void ULSSettingsMenu::ResetOptions(){Draft=FLSOptions{};Refresh();if(Status)Status->SetText(FText::FromString(TEXT("Defaults loaded into draft. Apply to save.")));}
-void ULSSettingsMenu::ApplyOptions(){const bool OK=ULSOptionsLibrary::SaveOptions(Draft);if(Status)Status->SetText(FText::FromString(OK?TEXT("Mouse preferences saved. FOV and graphics remain draft."):TEXT("Invalid settings; nothing saved.")));}
+void ULSSettingsMenu::ApplyOptions(){const bool OK=ULSOptionsLibrary::SaveOptions(Draft);if(Status)Status->SetText(FText::FromString(OK?TEXT("Mouse and impact feedback saved. Graphics remains draft."):TEXT("Invalid settings; nothing saved.")));}
 
 FReply ULSSettingsMenu::NativeOnPreviewKeyDown(const FGeometry& InGeometry,const FKeyEvent& InKeyEvent)
 {

@@ -33,6 +33,9 @@ private:
     UPROPERTY(Transient) TObjectPtr<USpinBox> FOVNumber;
     UPROPERTY(Transient) TObjectPtr<UCheckBox> Invert;
     UPROPERTY(Transient) TObjectPtr<UComboBoxString> Graphics;
+    UPROPERTY(Transient) TObjectPtr<USpinBox> ImpactIntensity;
+    UPROPERTY(Transient) TObjectPtr<USpinBox> ImpactDuration;
+    UPROPERTY(Transient) TObjectPtr<UCheckBox> ImpactSurfaces;
     UPROPERTY(Transient) TObjectPtr<UTextBlock> MatchReadout;
     UPROPERTY(Transient) TObjectPtr<UTextBlock> Status;
     UFUNCTION() void SensChanged(float V);
@@ -40,6 +43,9 @@ private:
     UFUNCTION() void GameDPIChanged(float V);
     UFUNCTION() void FOVChanged(float V);
     UFUNCTION() void InvertChanged(bool V);
+    UFUNCTION() void ImpactIntensityChanged(float V);
+    UFUNCTION() void ImpactDurationChanged(float V);
+    UFUNCTION() void ImpactSurfacesChanged(bool V);
     UFUNCTION() void GraphicsChanged(FString Item,ESelectInfo::Type SelectionType);
     UFUNCTION() void ApplyOptions();
     UFUNCTION() void ResetOptions();

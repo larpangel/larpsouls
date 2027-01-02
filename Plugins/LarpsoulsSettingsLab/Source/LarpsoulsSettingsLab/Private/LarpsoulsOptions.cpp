@@ -20,6 +20,8 @@ bool ULSOptionsLibrary::IsValidOptions(const FLSOptions& O)
 {
     return larpsouls::settings::valid(ToProfile(O)) && FMath::IsFinite(O.FOV) &&
         O.FOV>=60.0f && O.FOV<=120.0f &&
+        FMath::IsFinite(O.ImpactShakeIntensity) && O.ImpactShakeIntensity>=0.f && O.ImpactShakeIntensity<=2.f &&
+        O.ImpactShakeDurationMS>=60 && O.ImpactShakeDurationMS<=250 &&
         (O.GraphicsProfile==ELSGraphicsProfile::Laptop||O.GraphicsProfile==ELSGraphicsProfile::Cinematic);
 }
 bool ULSOptionsLibrary::SaveOptions(const FLSOptions& O)
