@@ -46,10 +46,11 @@ public:
         ACharacter* Player, ULarpsoulsTechniqueComponent* Pool, ACharacter* Target, float Dt);
     static void Stop(TWeakObjectPtr<ULSArenaHud>& SlotRef);
     void PulsePerfectParry(float Strength);
+    void PulseSteel(bool bMutual,float Strength);
     void PushDebug(const FString& Text,FColor Color,bool bDefense=false);
     void PushCut(bool bIncoming,const FString& Grade,float Scale,float Damage);
     void ToggleDebug(){bDebugVisible=!bDebugVisible;}
-    void ClearPerfectParry(){ParryAt=-100.;RecentCut[0].At=RecentCut[1].At=-100.;}
+    void ClearPerfectParry(){ParryAt=SteelAt=-100.;RecentCut[0].At=RecentCut[1].At=-100.;}
 protected:
     virtual void NativeDestruct() override;
     virtual int32 NativePaint(const FPaintArgs&, const FGeometry&, const FSlateRect&,
@@ -72,6 +73,9 @@ private:
     float Hp = -1, Sp = -1;
     double NextScan = -1, ParryAt = -100.;
     float ParryStrength = 1.f;
+    double SteelAt=-100.;
+    float SteelStrength=0.f;
+    bool bMutualSteel=false;
     void Restore();
     void Suppress(UWidget* Item);
     void Scan(ACharacter* Player);

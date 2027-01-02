@@ -220,5 +220,15 @@ int main(){
         ++silhouettes;
     }
     std::printf("high diagonal virtual silhouette checks=%d\n",silhouettes);
+    int swingGates=0;
+    for(int i=0;i<100000;++i){
+        const double open=.1+.3*q(rng),close=open+.05+.2*q(rng),p=q(rng);
+        assert(a::guard_swing_started(p,open,close)==(p>=open&&p<=close));
+        assert(!a::guard_swing_started(open-.00001,open,close));
+        assert(a::guard_swing_started(open,open,close));
+        assert(!a::guard_swing_started(close+.00001,open,close));
+        ++swingGates;
+    }
+    std::printf("actual incoming swing phase gates=%d\n",swingGates);
     std::printf("adaptive outcomes=%d selection=%d bounded offsets=%d timing=%d virtual gap checks=%d and 6 fixed state checks\n",outcomes,selection,offsets,timing,geometry);
 }

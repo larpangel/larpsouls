@@ -506,6 +506,11 @@ void Sample(FLSArmedBot& B,ACharacter* Player,const FDamageCall& Call,const larp
         const auto Hit=B.PlayerGuardHit;B.PlayerGuardHit=FLSSteelImpact{};
         if(Hit.Time>1.||Hit.Time>=B.SteelStop||!Bridge||!Armed||
             !Bridge->IsAdaptiveGuardActive(Player))return false;
+        if(!larpsouls::combat::adaptive_guard::guard_swing_started(Hit.EnemyPhase,B.Duel.open,B.Duel.close))
+        {
+            UE_LOG(LogLSArmed,Log,TEXT("guard rejected outside authored swing phase %.4f [%.4f,%.4f]"),Hit.EnemyPhase,B.Duel.open,B.Duel.close);
+            return false;
+        }
         const float Factor=Bridge->ResolveIncomingSword(Enemy,Player,Hit.Point,true,B.PlayerGuardAt,Hit.bTimedAssist);
         if(Factor==0.f)
         {
@@ -1575,7 +1580,9 @@ void ULSArmedEnemies::PreparePlayerGuard(ACharacter* Player,float DeltaSeconds)
         Dt=Now-B.SampleTime;
     }
     if(!(Dt>0.&&Dt<=.125)||FMath::Abs((Now-B.SampleTime)-Dt)>.0001||Phase<=B.Duel.previous)return;
-    const auto Span=LSArmed::blade::clip(B.Duel.previous,Phase,LSClashOpen(B.Duel.open,B.ActiveDuration),B.Duel.close);
+    // Forecast may still raise the guard early, but the incoming attack
+    // must reach its authored active interval before any guard can pay off.
+    const auto Span=LSArmed::blade::clip(B.Duel.previous,Phase,B.Duel.open,B.Duel.close);
     if(!Span)return;
     FLSBladeArc PlayerArc(Last,Current),EnemyArc(B.LastGrip,EnemyCurrent);
     if(S->HandSocket==TEXT("hand_r"))EnemyArc.Refine(B.Graph->SteelClip(),B.Sword->GetRelativeTransform(),B.Duel.previous,Phase);

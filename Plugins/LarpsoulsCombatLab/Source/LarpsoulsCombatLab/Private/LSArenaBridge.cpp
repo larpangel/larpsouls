@@ -531,7 +531,7 @@ float ULSArenaBridge::ResolveIncomingSword(AActor* Attacker,AActor* Defender,con
         if(auto* Hud=State->ArenaHud.Get())Hud->PulsePerfectParry(Feedback);
         if(Feedback>0.f)
         {
-            PlayCombatSFX(3,3,FMath::Min(1.5f,Options.SwordImpactVolume*.48f*Feedback),&ContactPoint);
+            PlayCombatSFX(3,1,FMath::Min(1.5f,Options.SwordImpactVolume*.48f*Feedback),&ContactPoint);
             if(CombatSounds.IsValidIndex(16)&&CombatSounds[16])PlayCombatSFX(16,1,FMath::Min(1.5f,Options.SwordImpactVolume*Feedback));
             if(auto* Impact=ImpactModifier(Controller.Get(),true))Impact->Trigger(FMath::Min(2.f,Options.ImpactShakeIntensity*1.2f*Feedback),.13f,false);
         }
@@ -542,7 +542,7 @@ float ULSArenaBridge::ResolveIncomingSword(AActor* Attacker,AActor* Defender,con
     if(Outcome==SwordDefenseResult::Block)
     {
         if(!Technique->TrySpendMobilityStamina(Rules.block_cost)){EndDefense();DefenseHint(TEXT("Guard broken: low stamina"),FColor::Orange);return 1.f;}
-        PlayCombatSFX(3,3,Options.SwordImpactVolume*.65f,&ContactPoint);
+        PlayCombatSFX(3,1,Options.SwordImpactVolume*.65f,&ContactPoint,.85f);
         DefenseHint(FString::Printf(TEXT("%s | %.0f ms"),bConfirmedSteel?TEXT("STEEL BLOCK"):TEXT("LEGACY BLOCK"),Elapsed),FColor::Yellow);
         UE_LOG(LogTemp,Log,TEXT("LSDefense: BLOCK attacker=%s multiplier=%.2f"),*Attacker->GetName(),Rules.block_multiplier);
         return Rules.block_multiplier;
@@ -881,13 +881,27 @@ USoundBase* ULSArenaBridge::ChooseCombatSFX(int32 First,int32 Count)
     const int32 Index=First+(SFXSerial%Count);SFXSerial=(SFXSerial+1)%600;
     return CombatSounds[Index].Get();
 }
-void ULSArenaBridge::PlayCombatSFX(int32 First,int32 Count,float Volume,const FVector* Location)
+void ULSArenaBridge::SteelFeedback(bool bMutual,const FVector& Location)
+{
+    const auto Options=ULSOptionsLibrary::LoadOptions();
+    const float Strength=FMath::Clamp(Options.ParryFeedbackIntensity,0.f,1.5f);
+    if(State)if(auto* Hud=State->ArenaHud.Get())Hud->PulseSteel(bMutual,Strength);
+    const float Volume=FMath::Clamp(Options.SwordImpactVolume,0.f,1.5f);
+    // Original metal clips only. Mutual contact: bright broad clang with
+    // a low metallic undertone; enemy guard: short dry higher pitched ring.
+    PlayCombatSFX(bMutual?4:5,1,Volume*(bMutual?.95f:.83f),&Location,bMutual?1.12f:1.34f);
+    if(bMutual)PlayCombatSFX(5,1,Volume*.32f,&Location,.76f);
+    if(Strength>0.f)if(auto* Impact=ImpactModifier(Controller.Get(),true))
+        Impact->Trigger(FMath::Min(2.f,Options.ImpactShakeIntensity*Strength*(bMutual?1.1f:.65f)),bMutual?.13f:.08f,false);
+    UE_LOG(LogTemp,Log,TEXT("LSArena: steel feedback kind=%s strength=%.2f"),bMutual?TEXT("mutual"):TEXT("enemy_guard"),Strength);
+}
+void ULSArenaBridge::PlayCombatSFX(int32 First,int32 Count,float Volume,const FVector* Location,float Pitch)
 {
     if(!FMath::IsFinite(Volume)||Volume<=0.f)return;
     if(auto* Clip=ChooseCombatSFX(First,Count))
     {
-        if(Location&&!Location->ContainsNaN())UGameplayStatics::PlaySoundAtLocation(this,Clip,*Location,Volume);
-        else UGameplayStatics::PlaySound2D(this,Clip,Volume);
+        if(Location&&!Location->ContainsNaN())UGameplayStatics::PlaySoundAtLocation(this,Clip,*Location,Volume,Pitch);
+        else UGameplayStatics::PlaySound2D(this,Clip,Volume,Pitch);
         UE_LOG(LogTemp,Log,TEXT("LSArena: SFX %s volume=%.2f"),*Clip->GetName(),Volume);
     }
 }
@@ -1259,13 +1273,13 @@ void ULSArenaBridge::UpdateSlash(float DeltaTime)
         if(Armed->SoftSteelDeflection())
         {
             DeflectionHandled=true;
-            PlayCombatSFX(6,3,State->ImpactSFXVolume,&Steel.Point);
+            SteelFeedback(Steel.Attacking,Steel.Point);
             DefenseHint(FString::Printf(TEXT("STEEL CLASH | %s | reduced damage%s"),Steel.Attacking?TEXT("mutual"):TEXT("enemy guard"),Steel.BacktrackMs>0.?*FString::Printf(TEXT(" | rewind %.0f ms"),Steel.BacktrackMs):TEXT("")),FColor::Yellow);
             return false;
         }
         State->SteelUntil=GetWorld()->GetTimeSeconds()+Steel.Hold+.16;
         Diag.StopReason=Steel.Attacking?TEXT("attack_steel"):TEXT("guard_steel");
-        ImpactFeedback(TEXT("steel"),6,Steel.Point);
+        SteelFeedback(Steel.Attacking,Steel.Point);
         UE_LOG(LogTemp,Log,TEXT("LSArena: enemy steel intercepted slash at %.3f (%s)%s"),GuardPosition,Steel.Label,
             GuardPosition<State->ActiveOpen?TEXT(" [windup]"):TEXT(""));
         LSTraceEvent(GetWorld(),TEXT("player_steel_intercept"),Pawn.Get(),nullptr,State->SlashId,GuardPosition,Steel.Hold);

@@ -62,7 +62,8 @@ private:
     void SetupSword();
     void LoadCombatSFX();
     USoundBase* ChooseCombatSFX(int32 First,int32 Count);
-    void PlayCombatSFX(int32 First,int32 Count,float Volume,const FVector* Location=nullptr);
+    void PlayCombatSFX(int32 First,int32 Count,float Volume,const FVector* Location=nullptr,float Pitch=1.f);
+    void SteelFeedback(bool bMutual,const FVector& Location);
     void BeginChargeSFX();
     void StopChargeSFX();
     void UpdateSword(float DeltaTime);

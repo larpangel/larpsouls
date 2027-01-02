@@ -188,6 +188,10 @@ void ULSArenaHud::PushCut(bool bIncoming,const FString& Grade,float Scale,float 
     Cut.Color=bIncoming?FLinearColor(1.f,.48f,.36f,1.f):Grade==TEXT("DEEP CUT")?FLinearColor(.46f,1.f,.42f,1.f):
         Grade==TEXT("GRAZE")?FLinearColor(.75f,.79f,.85f,1.f):FLinearColor(1.f,.83f,.35f,1.f);
 }
+void ULSArenaHud::PulseSteel(bool bMutual,float Strength)
+{
+    if(GetWorld()){SteelAt=GetWorld()->GetTimeSeconds();SteelStrength=FMath::Clamp(Strength,0.f,1.5f);bMutualSteel=bMutual;}
+}
 void ULSArenaHud::PulsePerfectParry(float Strength){if(GetWorld()){ParryAt=GetWorld()->GetTimeSeconds();ParryStrength=FMath::Clamp(Strength,0.f,1.5f);}}
 
 int32 ULSArenaHud::NativePaint(const FPaintArgs& Args, const FGeometry& Geometry, const FSlateRect& Clip,
@@ -444,6 +448,45 @@ int32 ULSArenaHud::NativePaint(const FPaintArgs& Args, const FGeometry& Geometry
         FSlateDrawElement::MakeText(List,Base+21,Geometry.ToPaintGeometry(FVector2f(240.f*Unit,40.f*Unit),
             FSlateLayoutTransform(FVector2f(Center.X-105.f*Unit,Center.Y-103.f*Unit-Phase*20.f*Unit))),
             Caption,Font,ESlateDrawEffect::None,Pearl);
+    }
+    // Distinct brief, non-strobing contact confirmation. Gold burst = two
+    // committed swings; violet shield chevrons = opponent blocked us.
+    const double SteelAge=GetWorld()->GetTimeSeconds()-SteelAt;
+    const float SteelDuration=bMutualSteel?.46f:.36f;
+    if(SteelAge>=0.&&SteelAge<SteelDuration&&SteelStrength>0.f&&!(Age>=0.&&Age<.62&&ParryStrength>0.f))
+    {
+        const float T=float(SteelAge/SteelDuration), A=FMath::Min(1.f,SteelStrength*FMath::Square(1.f-T));
+        const FVector2D C=Size*.5;
+        const float R=(24.f+75.f*T)*Unit;
+        const FLinearColor Tint=bMutualSteel?FLinearColor(1.f,.65f,.13f,A):FLinearColor(.66f,.55f,1.f,A);
+        const FLinearColor Hot=bMutualSteel?FLinearColor(1.f,.95f,.72f,A):FLinearColor(.89f,.85f,1.f,A);
+        auto Stroke=[&](const TArray<FVector2D>& Points,FLinearColor Color,float Width)
+        {FSlateDrawElement::MakeLines(List,Base+22,Geometry.ToPaintGeometry(),Points,ESlateDrawEffect::None,Color,true,FMath::Max(1.f,Width*Unit));};
+        if(bMutualSteel)
+        {
+            for(int32 I=0;I<12;++I)
+            {
+                const double Angle=2.*PI*I/12.;
+                const FVector2D D(FMath::Cos(Angle),FMath::Sin(Angle));
+                const float L=(I%3==0?30.f:15.f)*Unit;
+                Stroke({C+D*R,C+D*(R+L)},I%3==0?Hot:Tint,I%3==0?3.f:1.7f);
+            }
+            Stroke({C+FVector2D(-R*.55,-R*.55),C+FVector2D(R*.55,R*.55)},Hot,3.f);
+            Stroke({C+FVector2D(-R*.55,R*.55),C+FVector2D(R*.55,-R*.55)},Hot,3.f);
+        }
+        else
+        {
+            for(int32 Side:{-1,1})
+            {
+                const float X=float(Side)*R;
+                Stroke({C+FVector2D(X*.6,-R*.72),C+FVector2D(X,-R*.32),C+FVector2D(X,R*.32),C+FVector2D(X*.6,R*.72)},Tint,3.5f);
+            }
+        }
+        const FString Label=bMutualSteel?TEXT("STEEL CLASH"):TEXT("ENEMY BLOCKED");
+        const FSlateFontInfo Font=FCoreStyle::GetDefaultFontStyle("Bold",FMath::Max(13,FMath::RoundToInt(23*Unit)));
+        FSlateDrawElement::MakeText(List,Base+23,Geometry.ToPaintGeometry(FVector2f(240.f*Unit,36.f*Unit),
+            FSlateLayoutTransform(FVector2f(C.X-95.f*Unit,C.Y-(85.f+15.f*T)*Unit))),
+            Label,Font,ESlateDrawEffect::None,Hot);
     }
     if(bDebugVisible)
     {

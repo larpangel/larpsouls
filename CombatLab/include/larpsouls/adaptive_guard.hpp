@@ -83,6 +83,12 @@ inline SwordDefenseResult authorize(SwordDefenseResult normal,bool steel,bool en
     if(enabled&&!steel)return SwordDefenseResult::Miss;
     return normal;
 }
+// A forecast or early steel lead cannot award a player parry before the
+// incoming authored gameplay swing interval has actually begun.
+inline bool guard_swing_started(double phase,double open,double close){
+    return std::isfinite(phase)&&std::isfinite(open)&&std::isfinite(close)&&
+        open>=0.&&open<close&&close<=1.&&phase>=open&&phase<=close;
+}
 inline bool contact_before_sample(double steel,double body){
     return std::isfinite(steel)&&std::isfinite(body)&&steel>=0.&&steel<=1.&&body>=0.&&body<=1.&&steel<=body;
 }
