@@ -61,6 +61,7 @@ private:
     UPROPERTY(Transient) TObjectPtr<USpinBox> SwordChargeVolume;
     UPROPERTY(Transient) TObjectPtr<USpinBox> HudLength;
     UPROPERTY(Transient) TObjectPtr<USpinBox> ParryWindow;
+    UPROPERTY(Transient) TObjectPtr<USpinBox> ParryAssistRadius;
     UPROPERTY(Transient) TObjectPtr<USlider> ParrySlider;
     UPROPERTY(Transient) TObjectPtr<USpinBox> ParryStun;
     UPROPERTY(Transient) TObjectPtr<USpinBox> ParryFeedback;
@@ -85,6 +86,7 @@ private:
     UFUNCTION() void SwordChargeVolumeChanged(float V);
     UFUNCTION() void HudLengthChanged(float V);
     UFUNCTION() void ParryWindowChanged(float V);
+    UFUNCTION() void ParryAssistRadiusChanged(float V);
     UFUNCTION() void ParryStunChanged(float V);
     UFUNCTION() void ParryFeedbackChanged(float V);
     UFUNCTION() void SkillMinChargeChanged(float V);

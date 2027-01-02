@@ -49,6 +49,7 @@ bool ULSOptionsLibrary::IsValidOptions(const FLSOptions& O)
         FMath::IsFinite(O.SwordChargeVolume)&&O.SwordChargeVolume>=0.f&&O.SwordChargeVolume<=1.5f&&
         FMath::IsFinite(O.PlayerHudLength)&&O.PlayerHudLength>=.65f&&O.PlayerHudLength<=1.6f&&
         O.ParryWindowMS>=60&&O.ParryWindowMS<=400&&
+        FMath::IsFinite(O.ParryAssistRadiusCM)&&O.ParryAssistRadiusCM>=0.f&&O.ParryAssistRadiusCM<=120.f&&
         O.ParryStunMS>=200&&O.ParryStunMS<=2000&&
         O.SkillMinimumChargeMS>=160&&O.SkillMinimumChargeMS<=600&&
         O.SkillFullChargeMS>=300&&O.SkillFullChargeMS<=1600&&O.SkillFullChargeMS>=O.SkillMinimumChargeMS+40&&

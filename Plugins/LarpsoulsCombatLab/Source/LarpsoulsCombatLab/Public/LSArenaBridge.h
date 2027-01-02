@@ -37,7 +37,9 @@ public:
     virtual bool IsTickableWhenPaused() const override { return true; }
     virtual void Deinitialize() override;
     // Call exactly once for a validated incoming sword contact, before damage.
-    float ResolveIncomingSword(AActor* Attacker,AActor* Defender,const FVector& ContactPoint,bool bConfirmedSteel=false,double ContactAt=-1.);
+    float ResolveIncomingSword(AActor* Attacker,AActor* Defender,const FVector& ContactPoint,bool bConfirmedSteel=false,double ContactAt=-1.,bool bTimedAssist=false);
+    double TimedParryRadius(const ACharacter* Player,double SampleAt,double Regular) const;
+    double GuardPressAt(const ACharacter* Player) const;
     bool IsAdaptiveGuardActive(const ACharacter* Player) const;
     uint64 VisibleSlash(const ACharacter* Player) const;
     bool SlashAlreadyHit(const ACharacter* Player,const AActor* Target,uint64 Swing) const;

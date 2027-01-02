@@ -174,5 +174,28 @@ int main(){
         assert(!a::history_window(current,committed,spent,0.));++gates;
     }
     std::printf("independent history gate cases=%d\n",gates);
+    int parries=0;
+    for(int i=0;i<100000;++i){
+        const double w=.06+.34*q(rng),peak=8.+112.*q(rng),age=w*q(rng);
+        const double r=a::parry_radius(age,w,8.,peak,true);
+        assert(r>=8.&&r<=peak+1e-12);
+        assert(a::parry_radius(age*.5,w,8.,peak,true)>=r-1e-12);
+        assert(a::parry_radius(w,w,8.,peak,true)==8.&&a::parry_radius(age,w,8.,peak,false)==8.);
+        assert(a::parry_radius(age,w,8.,0.,true)==8.);
+        ++parries;
+    }
+    // Virtual game shape trials: only the deliberately expanded radius can
+    // contact this separated moving avatar animation; static pose remains a miss.
+    for(int i=0;i<1000;++i){
+        const double y=20.+50.*q(rng);
+        const contact::Rod A{{{0,0,0},{0,0,0},{0,0,1},0},{0,0,13},{0,0,90},1.15};
+        const contact::Rod B{{{0,y+10,0},{0,-10,0},{0,0,1},0},{0,y+10,13},{0,y+10,90},1.15};
+        assert(contact::parryVolume(A,B,{1./60.,0.,1.},90.).status==contact::Status::Impact);
+        assert(contact::parryVolume(A,B,{1./60.,0.,1.},8.).status==contact::Status::Miss);
+        auto still=B;still.m.travel={0,0,0};
+        assert(contact::parryVolume(A,still,{1./60.,0.,1.},90.).status==contact::Status::Miss);
+        ++parries;
+    }
+    std::printf("timed virtual parry envelope checks=%d\n",parries);
     std::printf("adaptive outcomes=%d selection=%d bounded offsets=%d timing=%d virtual gap checks=%d and 6 fixed state checks\n",outcomes,selection,offsets,timing,geometry);
 }

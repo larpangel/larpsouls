@@ -36,6 +36,15 @@ inline bool history_sample(double age,double limitMS,double phase,double lo,doub
            age>0.&&age<=std::clamp(limitMS,0.,200.)/1000.+1e-9&&phase>=lo&&phase<hi;
 }
 inline double deflect_scale(bool confirmed){return confirmed?.35:1.;}
+// Arcade parry envelope: a large virtual guard volume on a fresh timed press,
+// smoothly decaying to the ordinary measured guard tolerance. No lingering bonus.
+inline double parry_radius(double elapsed,double window,double regular,double peak,bool available){
+    if(!std::isfinite(regular)||regular<0.)regular=0.;
+    if(!available||!std::isfinite(elapsed)||!std::isfinite(window)||!std::isfinite(peak)||
+       elapsed<0.||window<=0.||elapsed>=window||peak<=regular)return regular;
+    const double u=std::clamp(elapsed/window,0.,1.);
+    return regular+(std::clamp(peak,regular,120.)-regular)*(1.-u*u*(3.-2.*u));
+}
 // Current side must be in its valid measured interval. Historical side may be in recovery, but still committed and unspent.
 inline bool history_window(bool currentActive,bool otherCommitted,bool otherSpent,double ms){
     return currentActive&&otherCommitted&&!otherSpent&&std::isfinite(ms)&&ms>0.;

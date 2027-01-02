@@ -483,7 +483,21 @@ bool ULSArenaBridge::IsAdaptiveGuardActive(const ACharacter* Player) const
     return GLSAdaptiveGuard.GetValueOnGameThread()!=0&&State&&Player&&Pawn.Get()==Player&&
         AliveAndControlled()&&State->Defense.held()&&!State->AttackMontage.IsValid()&&!State->bCharging;
 }
-float ULSArenaBridge::ResolveIncomingSword(AActor* Attacker,AActor* Defender,const FVector& ContactPoint,bool bConfirmedSteel,double ContactAt)
+double ULSArenaBridge::GuardPressAt(const ACharacter* Player) const
+{
+    if(!State||!IsAdaptiveGuardActive(Player))return -1.;
+    const double Now=GetWorld()->GetTimeSeconds(),Age=State->Defense.elapsed(Now);
+    return Age>=0.?Now-Age:-1.;
+}
+double ULSArenaBridge::TimedParryRadius(const ACharacter* Player,double SampleAt,double Regular) const
+{
+    if(!State||!IsAdaptiveGuardActive(Player)||!FMath::IsFinite(SampleAt))return Regular;
+    const auto& Rules=State->DefenseRules;
+    const bool Available=State->Defense.classify(SampleAt,1.,Rules)==SwordDefenseResult::Perfect;
+    return larpsouls::combat::adaptive_guard::parry_radius(State->Defense.elapsed(SampleAt),Rules.perfect_seconds,
+        Regular,ULSOptionsLibrary::LoadOptions().ParryAssistRadiusCM,Available);
+}
+float ULSArenaBridge::ResolveIncomingSword(AActor* Attacker,AActor* Defender,const FVector& ContactPoint,bool bConfirmedSteel,double ContactAt,bool bTimedAssist)
 {
     if(!State||!Technique||Defender!=Pawn.Get()||!Living(Attacker)||Attacker==Defender||
         Attacker->GetWorld()!=GetWorld()||ContactPoint.ContainsNaN())return 1.f;
@@ -505,6 +519,10 @@ float ULSArenaBridge::ResolveIncomingSword(AActor* Attacker,AActor* Defender,con
     const auto Outcome=larpsouls::combat::adaptive_guard::authorize(
         State->Defense.classify(SampleAt,FVector::DotProduct(Forward,Dir),Rules),bConfirmedSteel,GLSAdaptiveGuard.GetValueOnGameThread()!=0);
     State->bDefenseContact=true;
+    // Expanded volume is exclusive to a valid, unconsumed perfect timing window.
+    // It cannot silently become an ordinary late block.
+    if(bTimedAssist&&Outcome!=SwordDefenseResult::Perfect)
+    {DefenseHint(TEXT("PARRY ASSIST EXPIRED | no ordinary contact"),FColor::Orange);return 1.f;}
     const auto Options=ULSOptionsLibrary::LoadOptions();
     if(Outcome==SwordDefenseResult::Perfect)
     {
@@ -517,7 +535,7 @@ float ULSArenaBridge::ResolveIncomingSword(AActor* Attacker,AActor* Defender,con
             if(CombatSounds.IsValidIndex(16)&&CombatSounds[16])PlayCombatSFX(16,1,FMath::Min(1.5f,Options.SwordImpactVolume*Feedback));
             if(auto* Impact=ImpactModifier(Controller.Get(),true))Impact->Trigger(FMath::Min(2.f,Options.ImpactShakeIntensity*1.2f*Feedback),.13f,false);
         }
-        DefenseHint(FString::Printf(TEXT("PERFECT PARRY | %.0f / %.0f ms"),Elapsed,Rules.perfect_seconds*1000.),FColor::Cyan);
+        DefenseHint(FString::Printf(TEXT("PERFECT PARRY%s | %.0f / %.0f ms"),bTimedAssist?TEXT(" (ASSIST)"):TEXT(""),Elapsed,Rules.perfect_seconds*1000.),FColor::Cyan);
         UE_LOG(LogTemp,Log,TEXT("LSDefense: PERFECT attacker=%s multiplier=0"),*Attacker->GetName());
         return 0.f;
     }

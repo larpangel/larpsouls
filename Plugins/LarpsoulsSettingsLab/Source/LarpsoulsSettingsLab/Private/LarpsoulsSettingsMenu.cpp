@@ -138,6 +138,9 @@ TSharedRef<SWidget> ULSSettingsMenu::RebuildWidget()
         ParrySlider->SetSliderBarColor(FLinearColor(.16f,.22f,.18f));ParrySlider->SetSliderHandleColor(Accent);
         AddRow(WidgetTree,Box,TEXT("Perfect parry window (ms)"),ParryWindow);
         Add(Box,ParrySlider);
+        ParryAssistRadius=Number(WidgetTree,0.f,120.f,5.f);
+        AddRow(WidgetTree,Box,TEXT("Timed parry radius peak (cm)"),ParryAssistRadius);
+        Add(Box,Label(WidgetTree,TEXT("Fresh perfect-parry press only: generous virtual guard radius fades smoothly to normal. 0 = no bonus."),13,Muted));
         ParryStun=Number(WidgetTree,200.f,2000.f,50.f);
         ParryFeedback=Number(WidgetTree,0.f,1.5f,.05f);
         AddRow(WidgetTree,Box,TEXT("Perfect parry enemy stun (ms)"),ParryStun);
@@ -197,6 +200,7 @@ TSharedRef<SWidget> ULSSettingsMenu::RebuildWidget()
         HudLength->OnValueChanged.AddDynamic(this,&ULSSettingsMenu::HudLengthChanged);
         ParryWindow->OnValueChanged.AddDynamic(this,&ULSSettingsMenu::ParryWindowChanged);
         ParrySlider->OnValueChanged.AddDynamic(this,&ULSSettingsMenu::ParryWindowChanged);
+        ParryAssistRadius->OnValueChanged.AddDynamic(this,&ULSSettingsMenu::ParryAssistRadiusChanged);
         ParryStun->OnValueChanged.AddDynamic(this,&ULSSettingsMenu::ParryStunChanged);
         ParryFeedback->OnValueChanged.AddDynamic(this,&ULSSettingsMenu::ParryFeedbackChanged);
         SkillMinCharge->OnValueChanged.AddDynamic(this,&ULSSettingsMenu::SkillMinChargeChanged);
@@ -229,7 +233,7 @@ void ULSSettingsMenu::NativeConstruct()
 }
 void ULSSettingsMenu::Refresh()
 {
-    if(!SensSlider||!SensNumber||!RefDPI||!GameDPI||!Invert||!FOVNumber||!Graphics||!ImpactIntensity||!ImpactDuration||!ImpactSurfaces||!FPPSwordSize||!FPPSwordMotion||!FPPSwordRight||!FPPSwordDown||!SwordSwingVolume||!SwordImpactVolume||!SwordChargeVolume||!ChargeControls||!HudLength||!ParryWindow||!ParrySlider||!ParryStun||!ParryFeedback||!SkillMinCharge||!SkillFullCharge||!FPSLimit||!TimeScale||!SlashSeconds||!BacktrackMS||!HitReaction||!SwordReach||!SwordRadius||!HealthRegen||!HealthDelay||!DashDistance||!DashCost||!MovementSpeed||!SprintSpeed||!SprintCost||!Knockback)return;
+    if(!SensSlider||!SensNumber||!RefDPI||!GameDPI||!Invert||!FOVNumber||!Graphics||!ImpactIntensity||!ImpactDuration||!ImpactSurfaces||!FPPSwordSize||!FPPSwordMotion||!FPPSwordRight||!FPPSwordDown||!SwordSwingVolume||!SwordImpactVolume||!SwordChargeVolume||!ChargeControls||!HudLength||!ParryWindow||!ParrySlider||!ParryAssistRadius||!ParryStun||!ParryFeedback||!SkillMinCharge||!SkillFullCharge||!FPSLimit||!TimeScale||!SlashSeconds||!BacktrackMS||!HitReaction||!SwordReach||!SwordRadius||!HealthRegen||!HealthDelay||!DashDistance||!DashCost||!MovementSpeed||!SprintSpeed||!SprintCost||!Knockback)return;
     bRefreshing=true;
     SensSlider->SetValue(FMath::Min(10.f,Draft.CS2Sensitivity));SensNumber->SetValue(Draft.CS2Sensitivity);
     RefDPI->SetValue(Draft.ReferenceDPI);GameDPI->SetValue(Draft.ActualDPI);
@@ -240,6 +244,7 @@ void ULSSettingsMenu::Refresh()
     SwordSwingVolume->SetValue(Draft.SwordSwingVolume);SwordImpactVolume->SetValue(Draft.SwordImpactVolume);SwordChargeVolume->SetValue(Draft.SwordChargeVolume);
     HudLength->SetValue(Draft.PlayerHudLength);
     ParryWindow->SetValue(Draft.ParryWindowMS);ParrySlider->SetValue(Draft.ParryWindowMS);
+    ParryAssistRadius->SetValue(Draft.ParryAssistRadiusCM);
     ParryStun->SetValue(Draft.ParryStunMS);ParryFeedback->SetValue(Draft.ParryFeedbackIntensity);
     SkillMinCharge->SetValue(Draft.SkillMinimumChargeMS);SkillFullCharge->SetValue(Draft.SkillFullChargeMS);
     TimeScale->SetValue(Draft.ExperimentalTimeScale);
@@ -277,6 +282,7 @@ void ULSSettingsMenu::SwordImpactVolumeChanged(float V){if(!bRefreshing&&FMath::
 void ULSSettingsMenu::SwordChargeVolumeChanged(float V){if(!bRefreshing&&FMath::IsFinite(V))Draft.SwordChargeVolume=FMath::Clamp(V,0.f,1.5f);}
 void ULSSettingsMenu::HudLengthChanged(float V){if(!bRefreshing&&FMath::IsFinite(V))Draft.PlayerHudLength=FMath::Clamp(V,.65f,1.6f);}
 void ULSSettingsMenu::ParryWindowChanged(float V){if(!bRefreshing&&FMath::IsFinite(V)){Draft.ParryWindowMS=FMath::RoundToInt(FMath::Clamp(V,60.f,400.f));bRefreshing=true;ParryWindow->SetValue(Draft.ParryWindowMS);ParrySlider->SetValue(Draft.ParryWindowMS);bRefreshing=false;}}
+void ULSSettingsMenu::ParryAssistRadiusChanged(float V){if(!bRefreshing&&FMath::IsFinite(V))Draft.ParryAssistRadiusCM=FMath::Clamp(V,0.f,120.f);}
 void ULSSettingsMenu::ParryStunChanged(float V){if(!bRefreshing&&FMath::IsFinite(V))Draft.ParryStunMS=FMath::RoundToInt(FMath::Clamp(V,200.f,2000.f));}
 void ULSSettingsMenu::ParryFeedbackChanged(float V){if(!bRefreshing&&FMath::IsFinite(V))Draft.ParryFeedbackIntensity=FMath::Clamp(V,0.f,1.5f);}
 void ULSSettingsMenu::KnockbackChanged(float V){if(!bRefreshing&&FMath::IsFinite(V))Draft.EnemyKnockbackCM=FMath::Clamp(V,0.f,200.f);}

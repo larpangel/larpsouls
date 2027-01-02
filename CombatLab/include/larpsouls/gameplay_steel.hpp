@@ -9,6 +9,21 @@ inline Hit closingContact(Hit h){
     h.status=Status::Impact;return h;
 }
 struct GameplaySteelHit {Hit hit{};bool assisted=false;Status rawStatus=Status::Miss;};
+// Timed game-only virtual guard volume. Uses measured current-frame geometry,
+// not the forecast. An overlapping incoming animated blade qualifies even
+// when the signed normal is not closing. Static or invalid samples do not.
+inline Hit parryVolume(Rod guard,Rod incoming,Query q,double radius){
+    if(!std::isfinite(radius)||radius<=guard.radius||radius>120.||
+       incoming.m.travel.length()+std::abs(incoming.m.turn)*incoming.extent()<1e-6)return {};
+    guard.radius=radius;
+    auto h=sweep(guard,incoming,q);
+    if(h.status!=Status::Impact&&h.status!=Status::Overlap)return {};
+    const auto near=nearest(guard,incoming,h.time);
+    h.point=near.b; // audible/visible response at measured opposing blade, not giant volume surface
+    if(!h.point.finite()||!h.normal.finite()||h.normal.length()<.99)return {};
+    h.status=Status::Impact;
+    return h;
+}
 inline GameplaySteelHit gameplaySteel(const EdgeBlade& a,const EdgeBlade& b,Query q,bool taperedProfile,double assistRadius){
     const auto raw=taperedProfile?edgeSweep(a,b,q):sweep(a.rod,b.rod,q);
     auto exact=closingContact(raw);

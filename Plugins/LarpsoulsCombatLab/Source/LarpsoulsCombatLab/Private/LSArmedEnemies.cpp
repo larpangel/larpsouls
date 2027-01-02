@@ -473,7 +473,7 @@ void Sample(FLSArmedBot& B,ACharacter* Player,const FDamageCall& Call,const larp
         const auto Hit=B.PlayerGuardHit;B.PlayerGuardHit=FLSSteelImpact{};
         if(Hit.Time>1.||Hit.Time>=B.SteelStop||!Bridge||!Armed||
             !Bridge->IsAdaptiveGuardActive(Player))return false;
-        const float Factor=Bridge->ResolveIncomingSword(Enemy,Player,Hit.Point,true,B.PlayerGuardAt);
+        const float Factor=Bridge->ResolveIncomingSword(Enemy,Player,Hit.Point,true,B.PlayerGuardAt,Hit.bTimedAssist);
         if(Factor==0.f)
         {
             Armed->CommitSteel(Player,Hit,-1.,false);
@@ -1430,8 +1430,8 @@ void ULSArmedEnemies::PreparePlayerGuard(ACharacter* Player,float DeltaSeconds)
     const FTransform Current=Bridge->Sword->GetRelativeTransform()*Hand;
     if(Current.ContainsNaN()||Hand.ContainsNaN()){ClearPlayerGuard();return;}
     const bool Same=GuardTrackPlayer.Get()==Player&&PreviousGuardAt>=0.;
-    const FTransform Last=PreviousPlayerGuardGrip;
-    const double Dt=Now-PreviousGuardAt;
+    const FTransform Last=Same?PreviousPlayerGuardGrip:Current;
+    double Dt=Now-PreviousGuardAt;
     if(GuardTrackPlayer.Get()!=Player)ClearPlayerGuard();
     GuardTrackPlayer=Player;PreviousPlayerGuardGrip=Current;PreviousGuardAt=Now;
     if(GuardGripHistory.IsEmpty()||Now-GuardGripHistory.Last().At>=.018)GuardGripHistory.Add({Current,Now,0.,0});
@@ -1533,7 +1533,15 @@ void ULSArmedEnemies::PreparePlayerGuard(ACharacter* Player,float DeltaSeconds)
         const auto Gap=c::segments(V(Current.TransformPosition(S->BladeBaseLocal)),V(Current.TransformPosition(S->BladeTipLocal)),V(EnemyCurrent.TransformPosition(S->BladeBaseLocal)),V(EnemyCurrent.TransformPosition(S->BladeTipLocal)));
         UE_LOG(LogLSArmed,Log,TEXT("guard diagnostic serial=%llu phase=%.4f active=[%.3f,%.3f] actual gap=%.2fcm plan=%d"),static_cast<unsigned long long>(B.Duel.serial),Phase,B.Duel.open,B.Duel.close,(Gap.a-Gap.b).length(),int32(GuardPlanEnemy.Get()==Enemy));
     }
-    if(!Same||!(Dt>0.&&Dt<=.125)||FMath::Abs((Now-B.SampleTime)-Dt)>.0001||Phase<=B.Duel.previous)return;
+    const double PressAt=Bridge->GuardPressAt(Player);
+    if(!Same)
+    {
+        // A fresh RMB may intercept in its very first evaluated frame; use
+        // the actual current guard pose, never synthesize a pre-press path.
+        if(Bridge->TimedParryRadius(Player,Now,GLSGuardAssistRadius.GetValueOnGameThread())<=GLSGuardAssistRadius.GetValueOnGameThread())return;
+        Dt=Now-B.SampleTime;
+    }
+    if(!(Dt>0.&&Dt<=.125)||FMath::Abs((Now-B.SampleTime)-Dt)>.0001||Phase<=B.Duel.previous)return;
     const auto Span=LSArmed::blade::clip(B.Duel.previous,Phase,LSClashOpen(B.Duel.open,B.ActiveDuration),B.Duel.close);
     if(!Span)return;
     FLSBladeArc PlayerArc(Last,Current),EnemyArc(B.LastGrip,EnemyCurrent);
@@ -1558,8 +1566,10 @@ void ULSArmedEnemies::PreparePlayerGuard(ACharacter* Player,float DeltaSeconds)
     const int32 N=FMath::Max(PlayerArc.N,EnemyArc.N);
     for(int32 I=0;I<N;++I)
     {
-        const double Lo=FMath::Max(0.,Span->begin*N-I),Hi=FMath::Min(1.,Span->end*N-I);
-        if(Lo>=Hi)continue;
+        // Never count collision before RMB was pressed, even with an expanded volume.
+        const double PressFraction=PressAt>=0.?FMath::Clamp((PressAt-(Now-Dt))/Dt,0.,1.):1.;
+        const double Lo=FMath::Max3(0.,Span->begin*N-I,PressFraction*N-I),Hi=FMath::Min(1.,Span->end*N-I);
+        if(Lo>Hi||(Same&&Lo==Hi))continue;
         const FTransform A=PlayerArc.At(double(I)/N),Z=PlayerArc.At(double(I+1)/N);
         const FTransform X=EnemyArc.At(double(I)/N),Y=EnemyArc.At(double(I+1)/N);
         c::Rod RA,RB;if(!Rod(A,Z,RA)||!Rod(X,Y,RB))continue;
@@ -1567,10 +1577,27 @@ void ULSArmedEnemies::PreparePlayerGuard(ACharacter* Player,float DeltaSeconds)
         const bool Profile=Taper&&EA.valid()&&EB.valid()&&A.GetScale3D().X>0.&&X.GetScale3D().X>0.&&
             A.GetScale3D().Equals(FVector(A.GetScale3D().X),.0001)&&X.GetScale3D().Equals(FVector(X.GetScale3D().X),.0001);
         const c::Query Q{Dt/N,Lo,Hi};
-        const auto Result=c::gameplaySteel(EA,EB,Q,Profile,GLSGuardAssistRadius.GetValueOnGameThread());
-        const auto H=Result.hit;
+        const double Regular=GLSGuardAssistRadius.GetValueOnGameThread();
+        const auto Result=Same?c::gameplaySteel(EA,EB,Q,Profile,Regular):c::GameplaySteelHit{};
+        auto H=Result.hit;
         if(Result.assisted)UE_LOG(LogLSArmed,Log,TEXT("guard measured tolerance contact %s"),*Enemy->GetName());
-        if(H.status!=c::Status::Impact||H.closing<=0.)continue;
+        bool TimedAssist=false;
+        double AssistRadius=Regular;
+        if(H.status!=c::Status::Impact)
+        {
+            // Use the smaller radius at the end of this subinterval. The
+            // actual contact must still occur in the live fresh-press window.
+            const double EndAt=Now-Dt*(1.-(I+Hi)/N);
+            AssistRadius=Bridge->TimedParryRadius(Player,EndAt,Regular);
+            if(AssistRadius>Regular+1e-6)
+            {
+                H=c::parryVolume(RA,RB,Q,AssistRadius);
+                TimedAssist=H.status==c::Status::Impact;
+                if(TimedAssist)
+                    UE_LOG(LogLSArmed,Log,TEXT("timed parry virtual contact serial=%llu radius=%.2fcm"),static_cast<unsigned long long>(B.Duel.serial),AssistRadius);
+            }
+        }
+        if(H.status!=c::Status::Impact||(!TimedAssist&&H.closing<=0.))continue;
         const double At=(I+H.time)/N;const FVector Contact=UE(H.point);
         const auto GA=PlayerArc.At(At),GB=EnemyArc.At(At);
         if(!LSArmed::Clear(World,Enemy,Player,Player->GetActorLocation(),GA.GetLocation())||
@@ -1582,16 +1609,17 @@ void ULSArmedEnemies::PreparePlayerGuard(ACharacter* Player,float DeltaSeconds)
         Hit.HandA=Hand.GetRelativeTransform(Current)*GA;
         Hit.HandB=Enemy->GetMesh()->GetSocketTransform(S->HandSocket,RTS_World).GetRelativeTransform(EnemyCurrent)*GB;
         Hit.Point=Contact;Hit.Normal=UE(H.normal);Hit.ShiftA=Hit.Normal*3.;Hit.ShiftB=-Hit.Normal*6.;Hit.Hold=.06f;
-        Hit.AlongA=H.alongA;Hit.AlongB=H.alongB;Hit.Tapered=Profile&&!Result.assisted;Hit.Label=TEXT("player_guard");
+        Hit.AlongA=H.alongA;Hit.AlongB=H.alongB;Hit.Tapered=Profile&&!Result.assisted&&!TimedAssist;Hit.bTimedAssist=TimedAssist;Hit.Label=TimedAssist?TEXT("timed_parry_assist"):TEXT("player_guard");
         B.PlayerGuardAt=Now-Dt*(1.-At);
         LSTraceEvent(World,TEXT("guard_measured_contact"),Player,Enemy,Hit.Serial,Hit.EnemyPhase,At);
+        if(TimedAssist)LSTraceEvent(World,TEXT("guard_timed_assist"),Player,Enemy,Hit.Serial,Hit.EnemyPhase,AssistRadius);
         UE_LOG(LogLSArmed,Log,TEXT("adaptive guard measured steel %s t=%.3f phase=%.3f tapered=%d"),*Enemy->GetName(),At,Hit.EnemyPhase,int32(Hit.Tapered));
         break;
     }
     // Only current incoming motion versus a measured older guard pose from
     // the same uninterrupted RMB hold. No back-dated hits or prediction authority.
     const double Backtrack=SoftSteelDeflection()?ULSOptionsLibrary::LoadOptions().ExperimentalBacktrackMS:0.;
-    if(B.PlayerGuardHit.Time>1.&&Backtrack>0.&&!B.Duel.spent)
+    if(Same&&B.PlayerGuardHit.Time>1.&&Backtrack>0.&&!B.Duel.spent)
     {
         double BestAt=2.,AgeUsed=0.;
         c::Hit BestHit;FTransform BestEnemy=EnemyCurrent;
