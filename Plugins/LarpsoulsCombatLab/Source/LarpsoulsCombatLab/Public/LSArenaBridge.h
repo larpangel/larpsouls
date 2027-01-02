@@ -10,6 +10,9 @@ class UInputMappingContext;
 class ULarpsoulsTechniqueComponent;
 class UStaticMeshComponent;
 class UMaterialInstanceDynamic;
+class UMaterialInterface;
+class UProceduralMeshComponent;
+class UPointLightComponent;
 struct FLSArenaRuntime;
 struct FLSArenaRuntimeDeleter { void operator()(FLSArenaRuntime* Ptr) const; };
 
@@ -43,6 +46,9 @@ private:
     bool StartSlash(bool bSkill,float Fraction);
     void UpdateSlash(float DeltaTime);
     void StopSlash();
+    void UpdateGuard();
+    void StopGuard();
+    void UpdateTrail(float DeltaTime);
     UFUNCTION() void NormalAttack();
     UFUNCTION() void ParryPreview();
     UFUNCTION() void ChargeStarted();
@@ -57,8 +63,13 @@ private:
     UPROPERTY(Transient) TObjectPtr<ULarpsoulsTechniqueComponent> Technique;
     UPROPERTY(Transient) TObjectPtr<UStaticMeshComponent> Sword;
     UPROPERTY(Transient) TObjectPtr<UMaterialInstanceDynamic> Blade;
+    UPROPERTY(Transient) TObjectPtr<UMaterialInterface> BaseBlade;
+    UPROPERTY(Transient) TObjectPtr<UProceduralMeshComponent> Trail;
+    UPROPERTY(Transient) TObjectPtr<UPointLightComponent> ChargeLight;
+    int32 BladeIndex=INDEX_NONE;
     TArray<uint32> BindingHandles;
 };
+
 
 
 

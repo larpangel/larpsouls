@@ -9,6 +9,8 @@
 #include "Animation/AnimSequence.h"
 #include "Animation/AnimMontage.h"
 #include "UObject/StructOnScope.h"
+#include "ProceduralMeshComponent.h"
+#include "Components/PointLightComponent.h"
 #include "LarpsoulsTechniqueComponent.h"
 #include "larpsouls/target_and_movement.hpp"
 #include "EnhancedInputComponent.h"
@@ -79,6 +81,7 @@ void Hint(const FString& Text,FColor Color=FColor::Silver)
     UE_LOG(LogTemp,Log,TEXT("LSArena: %s"),*Text);
 }
 struct FMouseEdge { bool bLeft,bDown; };
+struct FTrailSample { FVector Base,Tip; float Age; bool bSkill; };
 }
 struct FLSArenaRuntime
 {
@@ -91,7 +94,10 @@ struct FLSArenaRuntime
     bool bSprintActive=false,bInputsBlocked=false,bNormalHeld=false;
     bool bCharging=false,bSkillSwing=false;
     float SwingTime=-1.f,SkillFraction=0.f;
-    TWeakObjectPtr<UAnimMontage> AttackMontage;
+    TWeakObjectPtr<UAnimMontage> AttackMontage,GuardMontage;
+    bool bGuardCharging=false,bEnergyActive=false,bRotationOverride=false,bOldOrient=false,bOldUseYaw=false;
+    TArray<FTrailSample> TrailSamples;
+    float ArcMin=180.f,ArcMax=-180.f;
     TSet<TWeakObjectPtr<AActor>> HitActors;
     FTransform PreviousBlade;
     bool bPreviousBladeValid=false;
@@ -161,7 +167,7 @@ bool ULSArenaBridge::CanMobility() const
 {
     auto* C=Pawn.Get();
     return AliveAndControlled()&&!Bool(C,TEXT("isattacking"))&&!Bool(C,TEXT("ischargingattack"))&&
-       !C->GetCurrentMontage()&&Technique&&Technique->GetPhase()==ELSCombatPhase::Ready;
+       (!C->GetCurrentMontage()||(State&&C->GetCurrentMontage()==State->GuardMontage.Get()))&&Technique&&Technique->GetPhase()==ELSCombatPhase::Ready;
 }
 FVector2D ULSArenaBridge::MovementAxes() const
 {
@@ -265,7 +271,7 @@ void ULSArenaBridge::ClearInputs()
     if(!State)return;
     if(Technique)Technique->ResetAfterInputFlush();
     State->Mouse.Reset();State->Sprint.reset_after_input_flush();
-    State->bCharging=false;StopSlash();UpdateSword(0.f);
+    State->bCharging=false;StopSlash();StopGuard();State->TrailSamples.Reset();UpdateTrail(0.f);UpdateSword(0.f);
     State->Lock.clear();State->Target.Reset();
     if(State->bNormalHeld){Call(Pawn.Get(),TEXT("touchcomboattackend"));State->bNormalHeld=false;}
     UpdateSprint(0.f);
@@ -297,7 +303,7 @@ void ULSArenaBridge::Tick(float DeltaTime)
         }
         Q.Reset();
     }
-    UpdateSprint(DeltaTime);UpdateLock(DeltaTime);UpdateSlash(DeltaTime);UpdateSword(DeltaTime);
+    UpdateSprint(DeltaTime);UpdateLock(DeltaTime);UpdateSlash(DeltaTime);UpdateGuard();UpdateSword(DeltaTime);UpdateTrail(DeltaTime);
 }
 void ULSArenaBridge::Detach()
 {
@@ -305,7 +311,8 @@ void ULSArenaBridge::Detach()
     if(LocalInput.IsValid()&&Context)LocalInput->RemoveMappingContext(Context);
     if(Input.IsValid())for(uint32 ID:BindingHandles)Input->RemoveBindingByHandle(ID);
     BindingHandles.Reset();Context=nullptr;
-    if(Sword){Sword->DestroyComponent();Sword=nullptr;}Blade=nullptr;
+    if(Trail){Trail->DestroyComponent();Trail=nullptr;}if(ChargeLight){ChargeLight->DestroyComponent();ChargeLight=nullptr;}
+    if(Sword){Sword->DestroyComponent();Sword=nullptr;}Blade=nullptr;BaseBlade=nullptr;BladeIndex=INDEX_NONE;
     if(Technique){Technique->DisableExperiment();Technique->DestroyComponent();Technique=nullptr;}
     State.Reset();Pawn.Reset();Controller.Reset();Input.Reset();LocalInput.Reset();
 }
@@ -326,11 +333,21 @@ void ULSArenaBridge::SetupSword()
     Sword->SetMobility(EComponentMobility::Movable);
     Sword->SetupAttachment(C->GetMesh(),Settings->HandSocket);
     Sword->RegisterComponent();
-    if(UMaterialInterface* Material=Settings->ChargeBladeMaterial.LoadSynchronous())
+    BladeIndex=Sword->GetMaterialIndex(Settings->BladeSlot);
+    if(BladeIndex!=INDEX_NONE)
     {
-        const int32 Slot=Sword->GetMaterialIndex(Settings->BladeSlot);
-        if(Slot!=INDEX_NONE)Blade=Sword->CreateDynamicMaterialInstance(Slot,Material);
+        BaseBlade=Sword->GetMaterial(BladeIndex);
+        if(UMaterialInterface* Material=Settings->ChargeBladeMaterial.LoadSynchronous())Blade=UMaterialInstanceDynamic::Create(Material,Sword);
     }
+    ChargeLight=NewObject<UPointLightComponent>(C,TEXT("LS_ChargeLight"));
+    C->AddInstanceComponent(ChargeLight);ChargeLight->SetupAttachment(Sword);
+    ChargeLight->SetRelativeLocation(FVector(0,0,48));ChargeLight->SetLightColor(FLinearColor(.02f,.8f,1.f));
+    ChargeLight->SetIntensity(0.f);ChargeLight->SetAttenuationRadius(180.f);ChargeLight->SetCastShadows(false);ChargeLight->RegisterComponent();
+    Trail=NewObject<UProceduralMeshComponent>(C,TEXT("LS_BladeTrail"));
+    C->AddInstanceComponent(Trail);Trail->SetAbsolute(true,true,true);Trail->SetWorldTransform(FTransform::Identity);
+    Trail->SetCollisionEnabled(ECollisionEnabled::NoCollision);Trail->SetGenerateOverlapEvents(false);Trail->SetCastShadow(false);
+    Trail->RegisterComponent();
+    if(auto* Mat=Settings->TrailMaterial.LoadSynchronous())Trail->SetMaterial(0,Mat);
     UpdateSword(0.f);
     UE_LOG(LogTemp,Log,TEXT("LSArena: sword attached, blade MID=%s"),Blade?TEXT("yes"):TEXT("no"));
 }
@@ -350,22 +367,29 @@ void ULSArenaBridge::UpdateSword(float DeltaTime)
     if(State->bCharging&&Technique)Glow=S->MaxGlow*(.15f+.85f*FMath::Clamp(Technique->GetChargeFraction(),0.f,1.f));
     if(State->AttackMontage.IsValid()&&State->bSkillSwing)
         Glow=FMath::Max(Glow,S->MaxGlow*FMath::Max(.35f,State->SkillFraction));
-    if(Blade)Blade->SetScalarParameterValue(TEXT("GlowStrength"),Glow);
+    const bool Energy=Glow>0.f&&Blade&&BladeIndex!=INDEX_NONE;
+    if(Energy!=State->bEnergyActive){Sword->SetMaterial(BladeIndex,Energy?static_cast<UMaterialInterface*>(Blade.Get()):BaseBlade.Get());State->bEnergyActive=Energy;UE_LOG(LogTemp,Log,TEXT("LSArena: visible energy blade %s"),Energy?TEXT("on"):TEXT("off"));}
+    if(Blade)Blade->SetScalarParameterValue(TEXT("GlowStrength"),FMath::Max(2.f,Glow));
+    if(ChargeLight)ChargeLight->SetIntensity(Energy?Glow*8.f:0.f);
 }
 bool ULSArenaBridge::StartSlash(bool bSkill,float Fraction)
 {
     if(!State||State->AttackMontage.IsValid()||!AliveAndControlled()||!Sword)return false;
     const auto* S=GetDefault<ULSWeaponVisualSettings>();
     auto* Anim=Pawn->GetMesh()->GetAnimInstance();
-    UAnimSequence* Sequence=bSkill?S->SkillAnimation.LoadSynchronous():S->NormalAnimation.LoadSynchronous();
+    const bool bMoving=Pawn->GetVelocity().SizeSquared2D()>2500.f||!MovementAxes().IsNearlyZero();
+    UAnimSequence* Sequence=bMoving?(bSkill?S->SkillAnimation.LoadSynchronous():S->NormalAnimation.LoadSynchronous()):(bSkill?S->PlantedSkillAnimation.LoadSynchronous():S->PlantedNormalAnimation.LoadSynchronous());
     if(!Anim||!Sequence||!Sequence->IsValidAdditive()||Sequence->GetPlayLength()<=0.f)
     {Hint(TEXT("Sword animation not available"));return false;}
     const float Duration=FMath::Max(.1f,bSkill?S->SkillSwingSeconds:S->NormalSwingSeconds);
+    StopGuard();
     UAnimMontage* Montage=Anim->PlaySlotAnimationAsDynamicMontage(Sequence,S->AnimationSlot,.04f,.08f,Sequence->GetPlayLength()/Duration,1,0.f,0.f);
     if(!Montage)return false;
     State->AttackMontage=Montage;State->SwingTime=0.f;State->bSkillSwing=bSkill;State->SkillFraction=Fraction;
-    State->HitActors.Reset();State->bPreviousBladeValid=false;
-    UE_LOG(LogTemp,Log,TEXT("LSArena: original skeletal slash %s"),bSkill?TEXT("skill"):TEXT("normal"));
+    State->HitActors.Reset();State->TrailSamples.Reset();State->bPreviousBladeValid=false;State->ArcMin=180.f;State->ArcMax=-180.f;
+    State->bRotationOverride=true;State->bOldOrient=Pawn->GetCharacterMovement()->bOrientRotationToMovement;State->bOldUseYaw=Pawn->bUseControllerRotationYaw;
+    Pawn->GetCharacterMovement()->bOrientRotationToMovement=false;Pawn->bUseControllerRotationYaw=true;Pawn->SetActorRotation(FRotator(0,Controller->GetControlRotation().Yaw,0));
+    UE_LOG(LogTemp,Log,TEXT("LSArena: weighted slash %s %s"),bSkill?TEXT("skill"):TEXT("normal"),bMoving?TEXT("moving"):TEXT("planted"));
     return true;
 }
 void ULSArenaBridge::StopSlash()
@@ -373,6 +397,10 @@ void ULSArenaBridge::StopSlash()
     if(!State)return;
     if(Pawn.IsValid()&&State->AttackMontage.IsValid())
         if(auto* Anim=Pawn->GetMesh()->GetAnimInstance())Anim->Montage_Stop(.08f,State->AttackMontage.Get());
+    if(State->bRotationOverride&&Pawn.IsValid()){Pawn->GetCharacterMovement()->bOrientRotationToMovement=State->bOldOrient;Pawn->bUseControllerRotationYaw=State->bOldUseYaw;}
+    State->bRotationOverride=false;
+    if(State->ArcMax>=State->ArcMin)UE_LOG(LogTemp,Log,TEXT("LSArena: measured blade yaw span %.1f..%.1f deg"),State->ArcMin,State->ArcMax);
+    State->ArcMin=180.f;State->ArcMax=-180.f;
     State->AttackMontage.Reset();State->SwingTime=-1.f;
     State->HitActors.Reset();State->bPreviousBladeValid=false;
 }
@@ -415,9 +443,13 @@ void ULSArenaBridge::UpdateSlash(float DeltaTime)
     const float Duration=FMath::Max(.1f,State->bSkillSwing?S->SkillSwingSeconds:S->NormalSwingSeconds);
     const float Normalized=State->SwingTime/Duration;
     const bool Active=State->bSkillSwing?(Technique&&Technique->GetPhase()==ELSCombatPhase::Active):
-        Normalized>=.36f&&Normalized<=.57f;
+        Normalized>=.34f&&Normalized<=.61f;
     if(!Active){State->bPreviousBladeValid=false;return;}
     const FTransform Current=Sword->GetComponentTransform();
+    const FVector Base=Current.TransformPosition(FVector(0,0,13)),Tip=Current.TransformPosition(FVector(0,0,90));
+    const float Yaw=FMath::FindDeltaAngleDegrees(Pawn->GetActorRotation().Yaw,(Tip-Base).Rotation().Yaw);
+    State->ArcMin=FMath::Min(State->ArcMin,Yaw);State->ArcMax=FMath::Max(State->ArcMax,Yaw);
+    State->TrailSamples.Add({Base,Tip,0.f,State->bSkillSwing});if(State->TrailSamples.Num()>24)State->TrailSamples.RemoveAt(0);
     const FTransform Prev=State->bPreviousBladeValid?State->PreviousBlade:Current;
     State->PreviousBlade=Current;State->bPreviousBladeValid=true;
     // Swept sphere samples along the actual blade; no retroactive hits outside active frames.
@@ -452,5 +484,48 @@ void ULSArenaBridge::UpdateSlash(float DeltaTime)
         const FVector P(0,0,FMath::Lerp(13.f,90.f,i/10.f));
         Sweep(Prev.TransformPosition(P),Current.TransformPosition(P));
     }
+}
+
+
+void ULSArenaBridge::StopGuard()
+{
+    if(!State)return;
+    if(State->GuardMontage.IsValid()&&Pawn.IsValid())
+        if(auto* A=Pawn->GetMesh()->GetAnimInstance())A->Montage_Stop(.10f,State->GuardMontage.Get());
+    State->GuardMontage.Reset();
+    if(Technique)Technique->SetMobilityExemptMontage(nullptr);
+}
+void ULSArenaBridge::UpdateGuard()
+{
+    if(!State||!AliveAndControlled()||State->AttackMontage.IsValid()||!Pawn.IsValid()||!Sword)return;
+    auto* A=Pawn->GetMesh()->GetAnimInstance();if(!A)return;
+    auto* Current=Pawn->GetCurrentMontage();
+    if(Current&&Current!=State->GuardMontage.Get())return;
+    if(State->GuardMontage.IsValid()&&A->Montage_IsPlaying(State->GuardMontage.Get())&&State->bGuardCharging==State->bCharging)return;
+    StopGuard();
+    const auto* S=GetDefault<ULSWeaponVisualSettings>();
+    UAnimSequence* Seq=State->bCharging?S->ChargeGuardAnimation.LoadSynchronous():S->GuardAnimation.LoadSynchronous();
+    if(!Seq||!Seq->IsValidAdditive())return;
+    auto* M=A->PlaySlotAnimationAsDynamicMontage(Seq,S->AnimationSlot,.14f,.12f,1.f,60,0.f,0.f);
+    if(M){State->GuardMontage=M;State->bGuardCharging=State->bCharging;if(Technique)Technique->SetMobilityExemptMontage(M);}
+}
+void ULSArenaBridge::UpdateTrail(float DeltaTime)
+{
+    if(!State||!IsValid(Trail))return;
+    const float Life=FMath::Clamp(GetDefault<ULSWeaponVisualSettings>()->TrailLifetime,.05f,.5f);
+    for(auto& Sample:State->TrailSamples)Sample.Age+=FMath::Max(0.f,DeltaTime);
+    State->TrailSamples.RemoveAll([&](const FTrailSample& X){return X.Age>=Life;});
+    if(State->TrailSamples.Num()<2){Trail->ClearAllMeshSections();return;}
+    TArray<FVector> V;TArray<int32> I;TArray<FVector> N;TArray<FVector2D> UV;TArray<FLinearColor> Colors;TArray<FProcMeshTangent> Tangents;
+    for(int32 n=0;n<State->TrailSamples.Num();++n)
+    {
+        const auto& P=State->TrailSamples[n];V.Add(P.Base);V.Add(P.Tip);
+        const float Alpha=FMath::Clamp(1.f-P.Age/Life,0.f,1.f);
+        FLinearColor C=P.bSkill?FLinearColor(.03f,.65f,1.f,Alpha):FLinearColor(.55f,.8f,1.f,Alpha*.7f);
+        Colors.Add(FLinearColor(C.R*.20f,C.G*.20f,C.B*.20f,C.A*.3f));Colors.Add(C);
+        UV.Add(FVector2D(n*.1f,0));UV.Add(FVector2D(n*.1f,1));
+        if(n>0){const int32 a=2*n-2,b=2*n-1,c=2*n,d=2*n+1;I.Append({a,b,c,b,d,c});}
+    }
+    Trail->CreateMeshSection_LinearColor(0,V,I,N,UV,Colors,Tangents,false);
 }
 

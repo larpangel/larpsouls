@@ -16,7 +16,7 @@ public:
     UPROPERTY(Config,EditAnywhere,Category="Asset")
     TSoftObjectPtr<UStaticMesh> SwordMesh{FSoftObjectPath(TEXT("/Game/Larpsouls/Weapons/LS_TestSword/StaticMeshes/LS_TestSword.LS_TestSword"))};
     UPROPERTY(Config,EditAnywhere,Category="Asset")
-    TSoftObjectPtr<UMaterialInterface> ChargeBladeMaterial{FSoftObjectPath(TEXT("/Game/Larpsouls/Weapons/M_LS_ChargeBlade.M_LS_ChargeBlade"))};
+    TSoftObjectPtr<UMaterialInterface> ChargeBladeMaterial{FSoftObjectPath(TEXT("/Game/Larpsouls/Weapons/M_LS_VisibleEnergyBlade.M_LS_VisibleEnergyBlade"))};
     UPROPERTY(Config,EditAnywhere,Category="Asset") FName BladeSlot=TEXT("M_LS_Blade");
     UPROPERTY(Config,EditAnywhere,Category="ThirdPerson") FName HandSocket=TEXT("hand_r");
     UPROPERTY(Config,EditAnywhere,Category="ThirdPerson") FVector HandOffset=FVector(-5,0,0);
@@ -25,16 +25,23 @@ public:
     UPROPERTY(Config,EditAnywhere,Category="FirstPerson") FVector ViewOffset=FVector(65,28,-38);
     UPROPERTY(Config,EditAnywhere,Category="FirstPerson") FRotator ViewRotation=FRotator(-18,0,-18);
     UPROPERTY(Config,EditAnywhere,Category="FirstPerson",meta=(ClampMin="0.1",ClampMax="2")) float ViewScale=.70f;
-    UPROPERTY(Config,EditAnywhere,Category="Charge",meta=(ClampMin="0",ClampMax="20")) float MaxGlow=5.f;
-    UPROPERTY(Config,EditAnywhere,Category="Animation") TSoftObjectPtr<UAnimSequence> NormalAnimation{FSoftObjectPath(TEXT("/Game/Larpsouls/Animations/LS_SwordSlash_v1.LS_SwordSlash_v1"))};
-    UPROPERTY(Config,EditAnywhere,Category="Animation") TSoftObjectPtr<UAnimSequence> SkillAnimation{FSoftObjectPath(TEXT("/Game/Larpsouls/Animations/LS_SwordSkill_v2.LS_SwordSkill_v2"))};
+    UPROPERTY(Config,EditAnywhere,Category="Charge",meta=(ClampMin="0",ClampMax="20")) float MaxGlow=8.f;
+    UPROPERTY(Config,EditAnywhere,Category="Animation") TSoftObjectPtr<UAnimSequence> NormalAnimation{FSoftObjectPath(TEXT("/Game/Larpsouls/Animations/LS_SlashRun_v3.LS_SlashRun_v3"))};
+    UPROPERTY(Config,EditAnywhere,Category="Animation") TSoftObjectPtr<UAnimSequence> SkillAnimation{FSoftObjectPath(TEXT("/Game/Larpsouls/Animations/LS_SkillRun_v3.LS_SkillRun_v3"))};
+    UPROPERTY(Config,EditAnywhere,Category="Animation") TSoftObjectPtr<UAnimSequence> PlantedNormalAnimation{FSoftObjectPath(TEXT("/Game/Larpsouls/Animations/LS_SlashPlant_v3.LS_SlashPlant_v3"))};
+    UPROPERTY(Config,EditAnywhere,Category="Animation") TSoftObjectPtr<UAnimSequence> PlantedSkillAnimation{FSoftObjectPath(TEXT("/Game/Larpsouls/Animations/LS_SkillPlant_v3.LS_SkillPlant_v3"))};
+    UPROPERTY(Config,EditAnywhere,Category="Animation") TSoftObjectPtr<UAnimSequence> GuardAnimation{FSoftObjectPath(TEXT("/Game/Larpsouls/Animations/LS_SwordGuard_v1.LS_SwordGuard_v1"))};
+    UPROPERTY(Config,EditAnywhere,Category="Animation") TSoftObjectPtr<UAnimSequence> ChargeGuardAnimation{FSoftObjectPath(TEXT("/Game/Larpsouls/Animations/LS_SwordChargeGuard_v1.LS_SwordChargeGuard_v1"))};
+    UPROPERTY(Config,EditAnywhere,Category="Effects") TSoftObjectPtr<UMaterialInterface> TrailMaterial{FSoftObjectPath(TEXT("/Game/Larpsouls/Weapons/M_LS_VisibleSlashTrail.M_LS_VisibleSlashTrail"))};
+    UPROPERTY(Config,EditAnywhere,Category="Effects",meta=(ClampMin=".05",ClampMax=".5")) float TrailLifetime=.22f;
     UPROPERTY(Config,EditAnywhere,Category="Animation") FName AnimationSlot=TEXT("DefaultSlot");
-    UPROPERTY(Config,EditAnywhere,Category="Animation",meta=(ClampMin="0.1",ClampMax="2")) float NormalSwingSeconds=.533333f;
+    UPROPERTY(Config,EditAnywhere,Category="Animation",meta=(ClampMin="0.1",ClampMax="2")) float NormalSwingSeconds=.60f;
     UPROPERTY(Config,EditAnywhere,Category="Animation",meta=(ClampMin="0.1",ClampMax="3")) float SkillSwingSeconds=.71f;
     UPROPERTY(Config,EditAnywhere,Category="Combat",meta=(ClampMin="0",ClampMax="10")) float NormalDamage=1.f;
     UPROPERTY(Config,EditAnywhere,Category="Combat",meta=(ClampMin="0",ClampMax="10")) float SkillDamage=2.f;
     UPROPERTY(Config,EditAnywhere,Category="Combat",meta=(ClampMin="1",ClampMax="15")) float BladeSweepRadius=5.f;
     UPROPERTY(Config,EditAnywhere,Category="Combat",meta=(ClampMin="0.1",ClampMax="1")) float AttackSprintMultiplier=.88f;
 };
+
 
 

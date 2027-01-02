@@ -4,7 +4,9 @@
 #include "LarpsoulsTechniqueComponent.generated.h"
 
 class AActor;
+class UAnimMontage;
 struct FLSTechniqueRuntime;
+struct FLSTechniqueRuntimeDeleter { void operator()(FLSTechniqueRuntime* Ptr) const; };
 
 UENUM(BlueprintType)
 enum class ELSCombatPhase : uint8 { Ready, Windup, Active, Recovery };
@@ -83,6 +85,7 @@ public:
     // attack, stun, death and menu gates. No other dodge plugin or polling.
     UFUNCTION(BlueprintCallable,Category="Larpsouls|Evade")
     bool FeedEvadeEdge(bool bPressed,FVector2D MovementInput,bool bCanAct);
+    void SetMobilityExemptMontage(UAnimMontage* Montage);
     UFUNCTION(BlueprintPure,Category="Larpsouls|Evade")
     bool IsEvadeBusy() const;
     UFUNCTION(BlueprintPure,Category="Larpsouls|Evade")
@@ -116,5 +119,8 @@ public:
 private:
     void DrainBoundaries();
     void CancelEvadeMotion();
-    TUniquePtr<FLSTechniqueRuntime> Runtime;
+    TUniquePtr<FLSTechniqueRuntime,FLSTechniqueRuntimeDeleter> Runtime;
+    TWeakObjectPtr<UAnimMontage> MobilityExemptMontage;
 };
+
+

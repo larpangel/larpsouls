@@ -1,4 +1,5 @@
 #include "LarpsoulsTechniqueComponent.h"
+#include "Animation/AnimMontage.h"
 #include "GameFramework/Actor.h"
 #include "GameFramework/Character.h"
 #include "GameFramework/CharacterMovementComponent.h"
@@ -28,6 +29,7 @@ struct FLSTechniqueRuntime
     double FractionalMS=0;
 };
 
+void FLSTechniqueRuntimeDeleter::operator()(FLSTechniqueRuntime* Ptr) const { delete Ptr; }
 ULarpsoulsTechniqueComponent::ULarpsoulsTechniqueComponent()
 {
     PrimaryComponentTick.bCanEverTick=true;
@@ -46,7 +48,7 @@ bool ULarpsoulsTechniqueComponent::EnableExperiment()
         stamina_points(Tuning.EvadeCostPoints)};
     if(!valid(Spec)||!valid(Pool)||!valid(Charge)||!valid(Evade)||Spec.cost>Pool.capacity||
        Evade.cost>Pool.capacity||Evade.duration_ms<50||Evade.distance_cm<1)return false;
-    Runtime=MakeUnique<FLSTechniqueRuntime>(Spec,Pool,Charge,Evade);
+    Runtime.Reset(new FLSTechniqueRuntime(Spec,Pool,Charge,Evade));
     SetComponentTickEnabled(true);
     return true;
 }
@@ -80,7 +82,7 @@ void ULarpsoulsTechniqueComponent::TickComponent(float DeltaTime,ELevelTick Tick
         const auto* PC=Character?Cast<APlayerController>(Character->GetController()):nullptr;
         if(!IsValid(Move)||!IsValid(PC)||!PC->IsLocalController()||PC->IsPaused()||
            PC->IsMoveInputIgnored()||PC->GetViewTarget()!=Character||
-           !Character->InputEnabled()||!Move->IsMovingOnGround()||Character->GetCurrentMontage())
+           !Character->InputEnabled()||!Move->IsMovingOnGround()||(Character->GetCurrentMontage()&&Character->GetCurrentMontage()!=MobilityExemptMontage.Get()))
         {
             CancelEvadeMotion();Runtime->Evade.interrupt();
         }
@@ -138,7 +140,7 @@ bool ULarpsoulsTechniqueComponent::FeedEvadeEdge(bool bPressed,FVector2D Movemen
     const bool bEligible=bCanAct&&bGrounded&&IsValid(PC)&&PC->IsLocalController()&&
         GetWorld()&&GetWorld()->GetNetMode()==NM_Standalone&&!PC->IsPaused()&&
         !PC->IsMoveInputIgnored()&&PC->GetViewTarget()==Character&&Character->InputEnabled()&&
-        !Character->GetCurrentMontage()&&!Move->HasRootMotionSources()&&!Runtime->MotionId&&
+        (!Character->GetCurrentMontage()||Character->GetCurrentMontage()==MobilityExemptMontage.Get())&&!Move->HasRootMotionSources()&&!Runtime->MotionId&&
         !Runtime->Input.charging();
     const bool Started=Runtime->Evade.edge(bPressed,Runtime->EvadeSpec,{MovementInput.X,MovementInput.Y},
         bGrounded,bEligible,Runtime->Clock,[&](const EvadeIntent& Intent)
@@ -231,3 +233,6 @@ void ULarpsoulsTechniqueComponent::SuspendReadyRegeneration(bool bSuspend)
 {
     if(Runtime)Runtime->bExternalRegenSuspended=bSuspend;
 }
+
+void ULarpsoulsTechniqueComponent::SetMobilityExemptMontage(UAnimMontage* Montage){MobilityExemptMontage=Montage;}
+
