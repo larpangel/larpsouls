@@ -2,6 +2,7 @@
 #include "LarpsoulsOptions.h"
 #include "Animation/AnimMontage.h"
 #include "GameFramework/Actor.h"
+#include "InputCoreTypes.h"
 #include "GameFramework/Character.h"
 #include "GameFramework/CharacterMovementComponent.h"
 #include "GameFramework/PlayerController.h"
@@ -130,6 +131,17 @@ void ULarpsoulsTechniqueComponent::AdvanceChargeInput(bool bCanAct)
     if(!Runtime)return;
     const auto Now=Runtime->Clock.now();
     const bool Eligible=bCanAct&&!Runtime->Evade.busy(Now)&&Runtime->Clock.phase()==Phase::Ready;
+    if(Runtime->Input.mode()==ChargeMode::HoldLeft)
+    {
+        const auto* Character=Cast<ACharacter>(GetOwner());
+        const auto* PC=Character?Cast<APlayerController>(Character->GetController()):nullptr;
+        if(PC&&PC->IsLocalController())
+        {
+            const bool Held=PC->IsInputKeyDown(EKeys::LeftMouseButton);
+            if(const auto Action=Runtime->Input.poll_left(Held,Now,Eligible))HandleChargeIntent(*Action);
+            return;
+        }
+    }
     if(const auto Action=Runtime->Input.advance(Now,Eligible))HandleChargeIntent(*Action);
 }
 bool ULarpsoulsTechniqueComponent::SetChargeInputMode(ELSChargeInputMode Mode)
@@ -230,7 +242,7 @@ bool ULarpsoulsTechniqueComponent::FeedEvadeEdge(bool bPressed,FVector2D Movemen
         return Runtime->MotionId!=0;
     });
     // Disarm pre-existing right-click tap/held input at accepted evade start.
-    if(Started)Runtime->Input.cancel(Runtime->Clock.now());
+    if(Started)Runtime->Input.pause_for_action(Runtime->Clock.now());
     return Started;
 }
 
