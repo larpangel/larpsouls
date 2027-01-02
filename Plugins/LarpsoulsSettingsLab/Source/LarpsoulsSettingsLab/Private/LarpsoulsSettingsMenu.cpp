@@ -89,7 +89,7 @@ TSharedRef<SWidget> ULSSettingsMenu::RebuildWidget()
         ChargeControls->AddOption(ChargeName(ELSChargeInputMode::HoldLMB));
         ChargeControls->AddOption(ChargeName(ELSChargeInputMode::LegacyChord));
         AddRow(WidgetTree,Box,TEXT("Sword skill input"),ChargeControls);
-        Add(Box,Label(WidgetTree,TEXT("E: instant LMB attack, hold E to charge. LMB mode: tap to attack, hold to charge. Release to cast at 350ms or more; RMB parry preview only. Applies after closing Settings and releasing keys."),13,Muted));
+        Add(Box,Label(WidgetTree,TEXT("E: instant LMB attack, hold E to charge. LMB mode: tap to attack, hold to charge. Release to cast at 350ms or more; RMB: timed parry, hold to block. Applies after closing Settings and releasing keys."),13,Muted));
         Add(Box,Label(WidgetTree,TEXT("EXPERIMENTAL / COMBAT FEEDBACK"),13,Muted));
         ImpactIntensity=Number(WidgetTree,0.f,2.f,.05f);
         ImpactDuration=Number(WidgetTree,60.f,250.f,10.f);

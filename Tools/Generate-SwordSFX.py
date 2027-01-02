@@ -174,6 +174,23 @@ def encode(samples: list[float], peak_db: float) -> tuple[bytes, float, float]:
     return buffer.getvalue(), max(abs(x) for x in pcm) / 32767, math.sqrt(sum(x * x for x in pcm) / len(pcm)) / 32767
 
 
+def perfect_parry() -> list[float]:
+    # A crisp, original notification impact: one bright inharmonic metallic
+    # transient and resonant decay, not a melody or a copy of another game.
+    duration = .40
+    rng = random.Random(92117)
+    lp = Lowpass()
+    result = []
+    for i in range(round(duration * RATE)):
+        t = i / RATE
+        tick = (white(rng) - lp.step(white(rng), 850)) * life(t, .001, .010)
+        ring = sum(a * math.sin(TAU * f * t + ph) * life(t,.002,decay)
+                   for f,a,ph,decay in ((932,.42,.2,.115),(1581,.30,1.1,.09),
+                   (2483,.20,.7,.072),(3819,.13,1.7,.042),(5993,.07,.3,.028)))
+        result.append(gate(t,duration,.002,.045)*(.24*tick+ring))
+    return result
+
+
 def recipes():
     for i, (duration, speed) in enumerate(((.31, .96), (.36, 1.12), (.42, .83)), 1):
         yield f"LS_SwordWhoosh_{i:02d}.wav", whoosh(duration, 16300 + i, speed), -6.
@@ -188,6 +205,7 @@ def recipes():
         yield f"LS_MagicCharge_{i:02d}.wav", magic_charge(duration, 18920 + i, intensity), -8.
     for i, (duration, intensity) in enumerate(((.43, 1.), (.51, .89)), 1):
         yield f"LS_MagicRelease_{i:02d}.wav", magic_release(duration, 19010 + i, intensity), -5.
+    yield "LS_PerfectParry_01.wav", perfect_parry(), -5.
 
 
 def verify_wav(data: bytes) -> tuple[float, float, float]:

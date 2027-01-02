@@ -155,6 +155,7 @@ protected:
             Authored=NewAuthored;Weights.Init(0.f,Authored?9:25);Weights[0]=1.f;
             Phase=0.;IdleTime=0.;SprintBlend=0.f;
         }
+        GuardClip=A->DefensePose.Get();Guarding=A->bDefenseVisual;SuccessAge=A->DefenseSuccessAge;
         ChargeHold=GetDefault<ULSWeaponVisualSettings>()->AuthoredChargeHoldSeconds;
         Sprint=A->bSprintVisual;Charging=A->bChargeVisual;Attacking=A->bAttackVisual;
     }
@@ -206,6 +207,7 @@ protected:
             ReleaseTime+=Step;
             if(!Attacking||ReleaseTime>.04)ChargeWeight=FMath::FInterpConstantTo(ChargeWeight,0.f,Step,12.5f);
         }
+        GuardWeight=FMath::FInterpConstantTo(GuardWeight,(Guarding&&GuardClip&&!Attacking&&!Charging)?1.f:0.f,Step,18.f);
         if(Falling){AirTime=WasFalling?AirTime+Step:0.;LandTime=100.;}
         else if(WasFalling){LandTime=0.;AirTime=0.;}
         else LandTime+=Step;
@@ -255,6 +257,13 @@ protected:
             else Extract(ChargeTime<DrawLength?Clips[Draw]:Clips[Charge],ChargeTime<DrawLength?ChargeTime:ChargeTime-DrawLength,Load);
             UpperOverlay(Output,Load,ChargeWeight);
         }
+        if(GuardClip&&GuardWeight>KINDA_SMALL_NUMBER)
+        {
+            // Authored B-swing raised forward pose, blended without moving feet.
+            // A tiny authored recoil from the same clip on confirmed contact.
+            const double Kick=SuccessAge>=0.f&&SuccessAge<.18f?FMath::Sin(PI*SuccessAge/.18f)*.035:0.;
+            FPoseContext G(Output);Extract(GuardClip,.144-Kick,G);UpperOverlay(Output,G,GuardWeight);
+        }
         if(ActionWeight>KINDA_SMALL_NUMBER)
         {
             FPoseContext Upper(Output);FAnimationPoseData A(Output),B(Upper);
@@ -273,6 +282,9 @@ protected:
     }
 private:
     TArray<UAnimSequence*> Clips,AirClips;
+    UAnimSequence* GuardClip=nullptr;
+    bool Guarding=false;
+    float SuccessAge=100.f,GuardWeight=0.f;
     double AimPitch=0.,VerticalSpeed=0.,AirTime=0.,LandTime=100.;
     FVector AimAxis=FVector::ZeroVector;
     bool Falling=false,WasFalling=false;
@@ -293,10 +305,11 @@ void ULSSwordAnimInstance::NativeInitializeAnimation()
     if(LoadSwordClips(GetSkelMeshComponent(),Sequences))
     {
         auto* Skeleton=Sequences[0]->GetSkeleton();
-        AlternateAttack=nullptr;JumpClips.Reset();
+        AlternateAttack=nullptr;JumpClips.Reset();DefensePose=nullptr;
         if(IsAuthored())
         {
             AlternateAttack=LoadOptionalAuthored(Skeleton,GetDefault<ULSWeaponVisualSettings>()->AuthoredNormalAlternate);
+            DefensePose=LoadOptionalAuthored(Skeleton,TEXT("GS_Attack_B_Fast"));
             for(auto* Name:{TEXT("GS_Jump_Start"),TEXT("GS_Jump_Apex"),TEXT("GS_Jump_Fall"),TEXT("GS_Jump_Land")})
             {
                 auto* Clip=LoadOptionalAuthored(Skeleton,Name);
@@ -313,5 +326,6 @@ void ULSSwordAnimInstance::NativeInitializeAnimation()
 UAnimSequence* ULSSwordAnimInstance::AttackClip(bool bSkill,bool bAlternate) const
 {return IsReady()?(!bSkill&&bAlternate&&HasAlternateAttack()?AlternateAttack.Get():Sequences[bSkill?Skill:Slash].Get()):nullptr;}
 void ULSSwordAnimInstance::SetCombatVisualState(bool S,bool C,bool A){bSprintVisual=S;bChargeVisual=C;bAttackVisual=A;}
+void ULSSwordAnimInstance::SetDefenseVisualState(bool bHeld,float Age){bDefenseVisual=bHeld;DefenseSuccessAge=Age;}
 FAnimInstanceProxy* ULSSwordAnimInstance::CreateAnimInstanceProxy(){return new FLSSwordPoseProxy(this);}
 void ULSSwordAnimInstance::DestroyAnimInstanceProxy(FAnimInstanceProxy* P){delete P;}

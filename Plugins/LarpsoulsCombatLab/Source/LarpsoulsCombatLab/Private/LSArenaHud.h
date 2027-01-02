@@ -45,6 +45,8 @@ public:
     static void Sync(TWeakObjectPtr<ULSArenaHud>& SlotRef, APlayerController* PC,
         ACharacter* Player, ULarpsoulsTechniqueComponent* Pool, ACharacter* Target, float Dt);
     static void Stop(TWeakObjectPtr<ULSArenaHud>& SlotRef);
+    void PulsePerfectParry();
+    void ClearPerfectParry(){ParryAt=-100.;}
 protected:
     virtual void NativeDestruct() override;
     virtual int32 NativePaint(const FPaintArgs&, const FGeometry&, const FSlateRect&,
@@ -59,7 +61,7 @@ private:
     TArray<FEnemy> Enemies;
     TMap<TWeakObjectPtr<UWidget>, ESlateVisibility> Hidden;
     float Hp = -1, Sp = -1;
-    double NextScan = -1;
+    double NextScan = -1, ParryAt = -100.;
     void Restore();
     void Suppress(UWidget* Item);
     void Scan(ACharacter* Player);

@@ -20,6 +20,7 @@
 #include "LarpsoulsTechniqueComponent.h"
 #include "larpsouls/target_and_movement.hpp"
 #include "larpsouls/blade_sweep.hpp"
+#include "larpsouls/sword_defense.hpp"
 #include "EnhancedInputComponent.h"
 #include "EnhancedInputSubsystems.h"
 #include "InputAction.h"
@@ -250,6 +251,8 @@ struct FBladeDiag
 struct FLSArenaRuntime
 {
     TWeakObjectPtr<ULSArenaHud> ArenaHud;
+    SwordDefense Defense;
+    double LastPerfect=-100.;
     SprintPreference Sprint;
     LockTracker Lock;
     TWeakObjectPtr<ACharacter> Target;
@@ -312,7 +315,6 @@ bool ULSArenaBridge::Attach(APlayerController* PC,ACharacter* C)
     Technique->RegisterComponent();
     if(!Technique->IsRegistered()||!Technique->EnableExperiment()){Detach();return false;}
     Technique->OnNormalAttackRequested.AddDynamic(this,&ULSArenaBridge::NormalAttack);
-    Technique->OnParryRequested.AddDynamic(this,&ULSArenaBridge::ParryPreview);
     Technique->OnChargeStarted.AddDynamic(this,&ULSArenaBridge::ChargeStarted);
     Technique->OnChargeCancelled.AddDynamic(this,&ULSArenaBridge::ChargeCancelled);
     Technique->OnSkillAccepted.AddDynamic(this,&ULSArenaBridge::SkillAccepted);
@@ -405,7 +407,56 @@ void ULSArenaBridge::NormalAttack()
 {
     if(State&&CanMobility())StartSlash(false,0.f);
 }
-void ULSArenaBridge::ParryPreview(){if(CanMobility())Hint(TEXT("Parry input (timing preview; no damage block yet)"),FColor::Yellow);}
+void ULSArenaBridge::BeginDefense()
+{
+    if(!State||!Technique||!Sword||!CanMobility()||Technique->IsEvadeBusy()||State->bCharging||State->AttackMontage.IsValid())return;
+    auto* Anim=Cast<ULSSwordAnimInstance>(Pawn->GetMesh()->GetAnimInstance());
+    if(!Anim||!Anim->HasDefensePose())return;
+    const double Now=GetWorld()->GetTimeSeconds();const SwordDefenseRules Rules;
+    if(!State->Defense.can_begin(Now)||!Technique->TrySpendMobilityStamina(Rules.start_cost))return;
+    State->Defense.begin(Now,Rules);
+    Anim->SetDefenseVisualState(true,100.f);
+    UE_LOG(LogTemp,Log,TEXT("LSDefense: guard raised, perfect window %.0fms"),Rules.perfect_seconds*1000.);
+}
+void ULSArenaBridge::EndDefense()
+{
+    if(!State)return;
+    State->Defense.end();
+    if(Pawn.IsValid()&&Pawn->GetMesh())
+        if(auto* Anim=Cast<ULSSwordAnimInstance>(Pawn->GetMesh()->GetAnimInstance()))Anim->SetDefenseVisualState(false,100.f);
+}
+float ULSArenaBridge::ResolveIncomingSword(AActor* Attacker,AActor* Defender,const FVector& ContactPoint)
+{
+    if(!State||!Technique||Defender!=Pawn.Get()||!Living(Attacker)||Attacker==Defender||
+        Attacker->GetWorld()!=GetWorld()||ContactPoint.ContainsNaN()||!CanMobility()||
+        Technique->IsEvadeBusy()||State->AttackMontage.IsValid()||State->bCharging)return 1.f;
+    // The enemy has already established LOS and valid contact. This layer only
+    // resolves a directional, timed defense against that one incoming attack.
+    const FVector Dir=(Attacker->GetActorLocation()-Defender->GetActorLocation()).GetSafeNormal2D();
+    const FVector Forward=FRotator(0,Controller->GetControlRotation().Yaw,0).Vector();
+    const double Now=GetWorld()->GetTimeSeconds();const SwordDefenseRules Rules;
+    const auto Outcome=State->Defense.classify(Now,FVector::DotProduct(Forward,Dir),Rules);
+    const auto Options=ULSOptionsLibrary::LoadOptions();
+    if(Outcome==SwordDefenseResult::Perfect)
+    {
+        State->Defense.consume_perfect();State->LastPerfect=Now;
+        if(auto* Hud=State->ArenaHud.Get())Hud->PulsePerfectParry();
+        if(CombatSounds.IsValidIndex(16)&&CombatSounds[16])PlayCombatSFX(16,1,Options.SwordImpactVolume);
+        else PlayCombatSFX(3,3,Options.SwordImpactVolume);
+        if(auto* Impact=ImpactModifier(Controller.Get(),true))Impact->Trigger(Options.ImpactShakeIntensity,.10f,false);
+        Hint(TEXT("PERFECT PARRY"),FColor::Cyan);
+        UE_LOG(LogTemp,Log,TEXT("LSDefense: PERFECT attacker=%s multiplier=0"),*Attacker->GetName());
+        return 0.f;
+    }
+    if(Outcome==SwordDefenseResult::Block)
+    {
+        if(!Technique->TrySpendMobilityStamina(Rules.block_cost)){EndDefense();Hint(TEXT("Guard broken"),FColor::Orange);return 1.f;}
+        PlayCombatSFX(3,3,Options.SwordImpactVolume*.65f,&ContactPoint);
+        UE_LOG(LogTemp,Log,TEXT("LSDefense: BLOCK attacker=%s multiplier=%.2f"),*Attacker->GetName(),Rules.block_multiplier);
+        return Rules.block_multiplier;
+    }
+    return 1.f;
+}
 void ULSArenaBridge::ChargeStarted(){if(CanMobility()&&State){State->bCharging=true;BeginChargeSFX();Hint(TEXT("Charging sword skill"),FColor::Cyan);}else if(Technique)Technique->Interrupt();}
 void ULSArenaBridge::ChargeCancelled(){if(State)State->bCharging=false;StopChargeSFX();Hint(TEXT("Charge cancelled"));}
 void ULSArenaBridge::SkillAccepted(float Fraction)
@@ -484,6 +535,8 @@ void ULSArenaBridge::UpdateLock(float DeltaTime)
 void ULSArenaBridge::ClearInputs()
 {
     if(!State)return;
+    EndDefense();State->LastPerfect=-100.;
+    if(auto* Hud=State->ArenaHud.Get())Hud->ClearPerfectParry();
     if(Technique)Technique->ResetAfterInputFlush();
     State->Mouse.Reset();State->bChargeRearm=true;State->bChargeCancelPending=false;State->Sprint.reset_after_input_flush();StopChargeSFX();
     if(auto* Impact=ImpactModifier(Controller.Get(),false))Impact->ResetPulse();
@@ -525,7 +578,7 @@ void ULSArenaBridge::Tick(float DeltaTime)
         }
         if(Changed||Resumed)
         {
-            State->bChargeRearm=true;State->Mouse.Reset();Technique->ResetChargeInputAfterFlush();
+            EndDefense();State->bChargeRearm=true;State->Mouse.Reset();Technique->ResetChargeInputAfterFlush();
             if(auto* Sub=LocalInput.Get())
             {
                 FModifyContextOptions Opt;Opt.bIgnoreAllPressedKeysUntilRelease=true;Opt.bForceImmediately=true;
@@ -535,7 +588,7 @@ void ULSArenaBridge::Tick(float DeltaTime)
         }
         if(State->bChargeCancelPending)
         {
-            Technique->ResetChargeInputAfterFlush();State->bChargeCancelPending=false;State->bChargeRearm=true;
+            EndDefense();Technique->ResetChargeInputAfterFlush();State->bChargeCancelPending=false;State->bChargeRearm=true;
         }
         auto& Q=State->Mouse;
         if(State->bChargeRearm)
@@ -557,6 +610,11 @@ void ULSArenaBridge::Tick(float DeltaTime)
             Technique->AdvanceChargeInput(CanMobility());
             for(const auto& E:Q)
             {
+                if(E.Button==ELSChargeButton::Right)
+                {
+                    if(E.bDown&&!PC->IsInputKeyDown(EKeys::LeftMouseButton)&&!PC->IsInputKeyDown(EKeys::E))BeginDefense();
+                    else if(!E.bDown)EndDefense();
+                }else if(E.bDown)EndDefense();
                 Technique->FeedChargeButton(E.Button,E.bDown,CanMobility());
                 if(E.Button==ELSChargeButton::Left&&!E.bDown&&State->bNormalHeld)
                 {Call(C,TEXT("touchcomboattackend"));State->bNormalHeld=false;}
@@ -564,10 +622,14 @@ void ULSArenaBridge::Tick(float DeltaTime)
             Q.Reset();
         }
     }
+    if(State->Defense.held()&&(!CanMobility()||Technique->IsEvadeBusy()||State->AttackMontage.IsValid()||State->bCharging||!PC->IsInputKeyDown(EKeys::RightMouseButton)))EndDefense();
     UpdateSprint(DeltaTime);UpdateLock(DeltaTime);UpdateGuard();UpdateSword(DeltaTime);
     if(State->bSwordV5)
         if(auto* A=Cast<ULSSwordAnimInstance>(C->GetMesh()->GetAnimInstance()))
+        {
             A->SetCombatVisualState(State->bSprintActive,State->bCharging,State->AttackMontage.IsValid());
+            A->SetDefenseVisualState(State->Defense.held(),float(W->GetTimeSeconds()-State->LastPerfect));
+        }
 }
 void ULSArenaBridge::Detach()
 {
@@ -636,8 +698,8 @@ void ULSArenaBridge::SetupSword()
 void ULSArenaBridge::LoadCombatSFX()
 {
     CombatSounds.Reset();SFXSerial=0;int32 Found=0;
-    const TCHAR* Groups[]={TEXT("SwordWhoosh"),TEXT("ImpactMetal"),TEXT("ImpactWood"),TEXT("ImpactBody"),TEXT("MagicCharge"),TEXT("MagicRelease")};
-    for(int32 G=0;G<6;++G)for(int32 I=1;I<=(G<4?3:2);++I)
+    const TCHAR* Groups[]={TEXT("SwordWhoosh"),TEXT("ImpactMetal"),TEXT("ImpactWood"),TEXT("ImpactBody"),TEXT("MagicCharge"),TEXT("MagicRelease"),TEXT("PerfectParry")};
+    for(int32 G=0;G<7;++G)for(int32 I=1;I<=(G<4?3:G<6?2:1);++I)
     {
         const FString Name=FString::Printf(TEXT("LS_%s_%02d"),Groups[G],I);
         const FString Path=FString::Printf(TEXT("/Game/Larpsouls/Audio/Combat/%s.%s"),*Name,*Name);
@@ -680,7 +742,7 @@ void ULSArenaBridge::UpdateSword(float DeltaTime)
 {
     (void)DeltaTime;
     auto* C=Pawn.Get();if(!State||!IsValid(Sword)||!C||!C->GetMesh())return;
-    if(ViewSword)ViewSword->SetCombatMotionActive(State->bCharging||State->AttackMontage.IsValid());
+    if(ViewSword)ViewSword->SetCombatMotionActive(State->bCharging||State->AttackMontage.IsValid()||State->Defense.held());
     const auto* S=GetDefault<ULSWeaponVisualSettings>();
     const FName Socket=S->HandSocket;
     if(!C->GetMesh()->DoesSocketExist(Socket)){Sword->SetVisibility(false);return;}
@@ -733,6 +795,7 @@ bool ULSArenaBridge::StartSlash(bool bSkill,float Fraction)
     StopGuard();
     UAnimMontage* Montage=Anim->PlaySlotAnimationAsDynamicMontage(Sequence,State->bSwordV5?ULSSwordAnimInstance::SwordSlot:S->AnimationSlot,.04f,.08f,Sequence->GetPlayLength()/Duration,1,0.f,0.f);
     if(!Montage)return false;
+    EndDefense();
     State->bAlternateNext=!bSkill&&bAuthored&&!bAlternate;
     State->LastNormalAttackAt=bSkill?-100.:Now;
     State->AttackMontage=Montage;State->bSkillSwing=bSkill;State->SkillFraction=Fraction;

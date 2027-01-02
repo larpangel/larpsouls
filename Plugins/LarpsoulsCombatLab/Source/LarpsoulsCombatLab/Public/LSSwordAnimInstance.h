@@ -20,6 +20,8 @@ public:
     UAnimSequence* AttackClip(bool bSkill,bool bAlternate=false) const;
     bool HasAlternateAttack() const { return IsAuthored()&&AlternateAttack!=nullptr; }
     void SetCombatVisualState(bool bSprint,bool bCharge,bool bAttack);
+    bool HasDefensePose() const { return DefensePose!=nullptr; }
+    void SetDefenseVisualState(bool bHeld,float SuccessAge);
     virtual void NativeInitializeAnimation() override;
 protected:
     virtual FAnimInstanceProxy* CreateAnimInstanceProxy() override;
@@ -29,5 +31,8 @@ private:
     UPROPERTY(Transient) TArray<TObjectPtr<UAnimSequence>> Sequences;
     UPROPERTY(Transient) TObjectPtr<UAnimSequence> AlternateAttack;
     UPROPERTY(Transient) TArray<TObjectPtr<UAnimSequence>> JumpClips;
+    UPROPERTY(Transient) TObjectPtr<UAnimSequence> DefensePose;
+    bool bDefenseVisual=false;
+    float DefenseSuccessAge=100.f;
     bool bSprintVisual=false,bChargeVisual=false,bAttackVisual=false;
 };

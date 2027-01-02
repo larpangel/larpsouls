@@ -36,6 +36,8 @@ public:
     virtual TStatId GetStatId() const override;
     virtual bool IsTickableWhenPaused() const override { return true; }
     virtual void Deinitialize() override;
+    // Call exactly once for a validated incoming sword contact, before damage.
+    float ResolveIncomingSword(AActor* Attacker,AActor* Defender,const FVector& ContactPoint);
 private:
     bool Attach(APlayerController* PC,ACharacter* Character);
     void Detach();
@@ -64,7 +66,8 @@ private:
     void StopGuard();
     void UpdateTrail(float DeltaTime);
     UFUNCTION() void NormalAttack();
-    UFUNCTION() void ParryPreview();
+    void BeginDefense();
+    void EndDefense();
     UFUNCTION() void ChargeStarted();
     UFUNCTION() void ChargeCancelled();
     UFUNCTION() void SkillAccepted(float Fraction);

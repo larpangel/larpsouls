@@ -3,7 +3,7 @@ from pathlib import Path
 root=Path(unreal.Paths.convert_relative_path_to_full(unreal.Paths.project_saved_dir()))/"LarpsoulsSFX"
 folder="/Game/Larpsouls/Audio/Combat"
 files=sorted(root.glob("LS_*.wav"))
-assert len(files)==16,files
+assert len(files)==17,files
 tasks=[]
 for f in files:
     path=folder+"/"+f.stem

@@ -165,6 +165,8 @@ void ULSArenaHud::Sync(TWeakObjectPtr<ULSArenaHud>& SlotRef, APlayerController* 
     }
 }
 
+void ULSArenaHud::PulsePerfectParry(){if(GetWorld())ParryAt=GetWorld()->GetTimeSeconds();}
+
 int32 ULSArenaHud::NativePaint(const FPaintArgs& Args, const FGeometry& Geometry, const FSlateRect& Clip,
     FSlateWindowElementList& List, int32 Layer, const FWidgetStyle& Style, bool Enabled) const
 {
@@ -320,5 +322,27 @@ int32 ULSArenaHud::NativePaint(const FPaintArgs& Args, const FGeometry& Geometry
             }
         }
     }
-    return Base+16;
+    // One short, non-strobing confirmation burst, only on a real perfect contact.
+    const double Age=GetWorld()->GetTimeSeconds()-ParryAt;
+    if(Age>=0.&&Age<.36)
+    {
+        const float Phase=static_cast<float>(Age/.36), Fade=FMath::Square(1.f-Phase);
+        const FVector2D Center=Size*.5;
+        const float Radius=(24.f+Phase*52.f)*Unit;
+        const FLinearColor Cyan(.16f,.95f,1.f,.9f*Fade);
+        TArray<FVector2D> Ring;
+        for(int32 I=0;I<=48;++I)
+        {
+            const double A=2.*PI*I/48.;Ring.Add(Center+FVector2D(FMath::Cos(A),FMath::Sin(A))*Radius);
+        }
+        FSlateDrawElement::MakeLines(List,Base+17,Geometry.ToPaintGeometry(),Ring,ESlateDrawEffect::None,Cyan,true,FMath::Max(1.f,3.f*Unit));
+        for(int32 I=0;I<8;++I)
+        {
+            const double A=2.*PI*I/8.+PI/8.;
+            const FVector2D D(FMath::Cos(A),FMath::Sin(A));
+            TArray<FVector2D> Ray={Center+D*(Radius+3.f*Unit),Center+D*(Radius+15.f*Unit)};
+            FSlateDrawElement::MakeLines(List,Base+18,Geometry.ToPaintGeometry(),Ray,ESlateDrawEffect::None,Cyan,true,FMath::Max(1.f,2.f*Unit));
+        }
+    }
+    return Base+18;
 }

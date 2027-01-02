@@ -35,12 +35,12 @@ commit binary audio or generated Unreal assets to the public source branch.
 
 | Files (variants) | Duration | Peak | Intended cue |
 |---|---:|---:|---|
-| `LS_SwordWhoosh_01–03.wav` | .31–.42 s | −6 dBFS | One swing cue shortly before active contact; not once per collision sample |
-| `LS_ImpactMetal_01–03.wav` | .33–.42 s | −4 dBFS | Struck metal / clash / armored contact |
-| `LS_ImpactWood_01–03.wav` | .20–.25 s | −4 dBFS | Wood/crate/block contact |
-| `LS_ImpactBody_01–03.wav` | .20–.27 s | −5 dBFS | Blunt training-pad/body contact (non-graphic) |
-| `LS_MagicCharge_01–02.wav` | 1.18–1.24 s | −8 dBFS | Charge start with smooth rising spectral texture and .075 s tail |
-| `LS_MagicRelease_01–02.wav` | .43–.51 s | −5 dBFS | Distinct charged release cue, short bright burst |
+| `LS_SwordWhoosh_01â€“03.wav` | .31â€“.42 s | âˆ’6 dBFS | One swing cue shortly before active contact; not once per collision sample |
+| `LS_ImpactMetal_01â€“03.wav` | .33â€“.42 s | âˆ’4 dBFS | Struck metal / clash / armored contact |
+| `LS_ImpactWood_01â€“03.wav` | .20â€“.25 s | âˆ’4 dBFS | Wood/crate/block contact |
+| `LS_ImpactBody_01â€“03.wav` | .20â€“.27 s | âˆ’5 dBFS | Blunt training-pad/body contact (non-graphic) |
+| `LS_MagicCharge_01â€“02.wav` | 1.18â€“1.24 s | âˆ’8 dBFS | Charge start with smooth rising spectral texture and .075 s tail |
+| `LS_MagicRelease_01â€“02.wav` | .43â€“.51 s | âˆ’5 dBFS | Distinct charged release cue, short bright burst |
 
 Each variant has a two-digit suffix
 `_01`, `_02`, or `_03` exactly. For magic, only `_01` and `_02` exist.
@@ -60,7 +60,7 @@ sounds to full scale. No ambient track or music is generated.
 Linux Python execution produced all 16 WAVs (667,904 total bytes). Every
 file passed header/sample-count, clipping/headroom, RMS and endpoint
 checks; all 16 hashes were distinct and repeat generation was byte-identical.
-Observed peaks .398–.631, RMS .061–.105 normalized. Generated artifacts
+Observed peaks .398â€“.631, RMS .061â€“.105 normalized. Generated artifacts
 remain in the test workspace only, not GitHub. A real Unreal audio import,
 mix/spatialization test and human listening/playtest are still required.
 
@@ -75,7 +75,7 @@ repeat generation and all 16 UE SoundWave files verified. The first import
 report used an unsupported SoundWave duration accessor; import itself finished,
 and the script now reports verified source WAV duration instead.
 
-The native arena caches all 16 optional clips, cycles variations deterministically,
+The native arena caches 17 optional clips (16 original sword cues and one perfect parry cue), cycles variations deterministically,
 plays a whoosh once on the first valid active sweep, one material-appropriate
 contact sound per swing, charge on accepted start, fade on cancellation/release,
 and release only when the accepted skill montage starts. The existing scenery
