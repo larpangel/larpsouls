@@ -387,7 +387,7 @@ FTransform Grip(const FLSArmedBot& B,const ULSWeaponVisualSettings* S)
 // worker scores the actual solved mannequin pose before it commits a candidate.
 bool BuildGuardSearch(ACharacter* Defender,ULSSwordAnimInstance* Graph,const FTransform& Attachment,
     const FLSBladeArc& Future,double FirstFraction,const ULSWeaponVisualSettings* S,
-    TArray<FLSGuardPoseCandidate>& Plans,FTransform& Fallback)
+    TArray<FLSGuardPoseCandidate>& Plans,FTransform& Fallback,bool Wide)
 {
     namespace c=larpsouls::contact;
     namespace ag=larpsouls::combat::adaptive_guard;
@@ -408,23 +408,33 @@ bool BuildGuardSearch(ACharacter* Defender,ULSSwordAnimInstance* Graph,const FTr
         const auto Near=c::segments(V(A),V(Z),V(EA),V(EZ));
         const FVector Axis=(EZ-EA).GetSafeNormal(),Dir=(Z-A).GetSafeNormal();
         if(Axis.IsNearlyZero()||Dir.IsNearlyZero())continue;
-        const FVector Desired=(Dir-Axis*FVector::DotProduct(Dir,Axis)).GetSafeNormal();
-        FQuat Rotate=Desired.IsNearlyZero()?FQuat::Identity:FQuat::FindBetweenNormals(Dir,Desired);
-        const double Angle=Rotate.AngularDistance(FQuat::Identity);
-        if(Angle>FMath::DegreesToRadians(70.))Rotate=FQuat::Slerp(FQuat::Identity,Rotate,FMath::DegreesToRadians(70.)/Angle);
-        for(double Mix:{0.,.5,1.})
+        // Search both sides of the avatar's blade silhouette. A single
+        // projected orientation was biased toward the original guard clip.
+        FVector Desired=FVector::VectorPlaneProject(Dir,Axis).GetSafeNormal();
+        if(Desired.IsNearlyZero())Desired=FVector::VectorPlaneProject(FVector::UpVector,Axis).GetSafeNormal();
+        if(Desired.IsNearlyZero())Desired=FVector::VectorPlaneProject(FVector::RightVector,Axis).GetSafeNormal();
+        if(Desired.IsNearlyZero())continue;
+        const FVector Directions[]={Dir,Desired,-Desired,FQuat(Axis,PI/2.).RotateVector(Desired),FQuat(Axis,-PI/2.).RotateVector(Desired)};
+        FQuat OriginalTurn=FQuat::FindBetweenNormals(Dir,Desired).GetNormalized();
+        const double OriginalAngle=OriginalTurn.AngularDistance(FQuat::Identity);
+        if(OriginalAngle>FMath::DegreesToRadians(70.))OriginalTurn=FQuat::Slerp(FQuat::Identity,OriginalTurn,FMath::DegreesToRadians(70.)/OriginalAngle).GetNormalized();
+        for(int32 K=0;K<(Wide?5:3);++K)
         {
-            const FQuat Turn=FQuat::Slerp(FQuat::Identity,Rotate,Mix).GetNormalized();
-            for(double Station:{Near.u,.5})
+            FQuat Turn=Wide?FQuat::FindBetweenNormals(Dir,Directions[K].GetSafeNormal()).GetNormalized():FQuat::Slerp(FQuat::Identity,OriginalTurn,double(K)*.5).GetNormalized();
+            const double Angle=Turn.AngularDistance(FQuat::Identity);
+            if(Wide&&Angle>FMath::DegreesToRadians(135.))Turn=FQuat::Slerp(FQuat::Identity,Turn,FMath::DegreesToRadians(135.)/Angle).GetNormalized();
+            for(int32 Variant=0;Variant<2;++Variant)
             {
+                const double Station=Variant==0?Near.u:(Wide?.55:.5);
+                const FVector Contact=Variant==0||!Wide?UE(Near.b):FMath::Lerp(EA,EZ,.5);
                 const FVector Point=FMath::Lerp(A,Z,Station);
-                const FVector Shift=UE(ag::limited_offset(V(UE(Near.b)-Hand.GetLocation()-Turn.RotateVector(Point-Hand.GetLocation())),55.));
+                const FVector Shift=UE(ag::limited_offset(V(Contact-Hand.GetLocation()-Turn.RotateVector(Point-Hand.GetLocation())),55.));
                 FTransform Goal((Turn*Hand.GetRotation()).GetNormalized(),Hand.GetLocation()+Shift,Hand.GetScale3D());
                 if(Goal.ContainsNaN())continue;
                 const auto CG=Attachment*Goal;
                 const auto Pair=c::segments(V(CG.TransformPosition(S->BladeBaseLocal)),V(CG.TransformPosition(S->BladeTipLocal)),V(EA),V(EZ));
                 const double Gap=(Pair.a-Pair.b).length();
-                Plans.Add({Goal.GetRelativeTransform(Space),Space.InverseTransformPosition(EA),Space.InverseTransformPosition(EZ)});
+                Plans.Add({Goal.GetRelativeTransform(Space),Space.InverseTransformPosition(EA),Space.InverseTransformPosition(EZ),Wide});
                 if(Gap<Best){Best=Gap;Fallback=Goal;}
             }
         }
@@ -998,7 +1008,7 @@ void ULSArmedEnemies::FindSteel(ACharacter* Player,uint64 Swing,const FLSBladeAr
                     {
                         TArray<FLSGuardPoseCandidate> Plans;FTransform Target;
                         const double First=FMath::Clamp((Clock.time(FMath::Max(PlayerPhase,PlayerOpen-.025))-Clock.time(PlayerPhase))*PlayerDuration/Horizon,0.,1.);
-                        if(LSArmed::BuildGuardSearch(P,B.Graph.Get(),B.Sword->GetRelativeTransform(),Future,First,S,Plans,Target))
+                        if(LSArmed::BuildGuardSearch(P,B.Graph.Get(),B.Sword->GetRelativeTransform(),Future,First,S,Plans,Target,GraphA->SteelClip()&&GraphA->SteelClip()->GetFName()==TEXT("GS_Attack_A_Fast")))
                         {
                             B.ReflexPlanSwing=Swing;B.ReflexPlanLocal=Target.GetRelativeTransform(P->GetMesh()->GetComponentTransform());
                             B.Graph->SetGuardPoseCandidates(Plans,B.Sword->GetRelativeTransform());
@@ -1506,7 +1516,7 @@ void ULSArmedEnemies::PreparePlayerGuard(ACharacter* Player,float DeltaSeconds)
             {
                 TArray<FLSGuardPoseCandidate> Search;FTransform Fallback=Target;
                 const double First=Horizon>.001?FMath::Clamp((GuardClock.time(ForecastOpen)-GuardClock.time(Phase))*B.ActiveDuration/Horizon,0.,1.):0.;
-                if(LSArmed::BuildGuardSearch(Player,Graph,Bridge->Sword->GetRelativeTransform(),Future,First,S,Search,Fallback))
+                if(LSArmed::BuildGuardSearch(Player,Graph,Bridge->Sword->GetRelativeTransform(),Future,First,S,Search,Fallback,B.Graph->SteelClip()&&B.Graph->SteelClip()->GetFName()==TEXT("GS_Attack_A_Fast")))
                     Graph->SetGuardPoseCandidates(Search,Bridge->Sword->GetRelativeTransform());
                 else Graph->SetGuardPoseCandidates({},Bridge->Sword->GetRelativeTransform());
                 GuardPlanEnemy=Enemy;GuardPlanSerial=B.Duel.serial;

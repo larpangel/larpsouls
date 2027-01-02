@@ -74,6 +74,7 @@ int main(){
     const auto legacy=a::pose_tuning(false),responsive=a::pose_tuning(true);
     assert(legacy.shift==22.&&legacy.turn==20.&&legacy.follow==16.);
     assert(responsive.shift==50.&&responsive.turn==60.&&responsive.shoulder<=72.);
+    assert(a::wide_pose_tuning().shoulder==92.&&a::wide_pose_tuning().wrist==72.);
     int response=0;
     for(double dt:{1./15.,1./30.,1./60.,1./120.,1./240.}){
         double elapsed=0.,oldTarget=0.,newTarget=0.,oldBlend=0.,newBlend=0.;
@@ -197,5 +198,16 @@ int main(){
         ++parries;
     }
     std::printf("timed virtual parry envelope checks=%d\n",parries);
+    int scoring=0;
+    for(int i=0;i<100000;++i){
+        const double gap=80.*q(rng),error=40.*q(rng),parallel=q(rng);
+        const double cross=a::guard_pose_score(gap,error,0.),oblique=a::guard_pose_score(gap,error,parallel);
+        assert(cross<=oblique&&oblique-cross<=4.48+1e-10);
+        // A large spatial loss must not win because its angle looks prettier.
+        assert(a::guard_pose_score(gap+6.,error,0.)>oblique);
+        assert(a::guard_pose_score(gap,error+1.,parallel)>=oblique);
+        ++scoring;
+    }
+    std::printf("virtual guard orientation scoring checks=%d\n",scoring);
     std::printf("adaptive outcomes=%d selection=%d bounded offsets=%d timing=%d virtual gap checks=%d and 6 fixed state checks\n",outcomes,selection,offsets,timing,geometry);
 }

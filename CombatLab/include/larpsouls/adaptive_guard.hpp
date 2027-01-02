@@ -49,6 +49,16 @@ inline double parry_radius(double elapsed,double window,double regular,double pe
 inline bool history_window(bool currentActive,bool otherCommitted,bool otherSpent,double ms){
     return currentActive&&otherCommitted&&!otherSpent&&std::isfinite(ms)&&ms>0.;
 }
+inline constexpr PoseTuning wide_pose_tuning(){
+    auto p=pose_tuning(true);p.shoulder=92.;p.elbow=96.;p.wrist=72.;p.minReachDot=-.35;return p;
+}
+// A virtual avatar pose score, not a physical combat model. Gap dominates;
+// when reachable alternatives are similar, prefer the crossed silhouette.
+inline double guard_pose_score(double gap,double targetError,double absDot){
+    if(!std::isfinite(gap)||!std::isfinite(targetError)||!std::isfinite(absDot)||gap<0.||targetError<0.)return 1.e20;
+    const double penalty=7.*std::pow(std::max(0.,std::clamp(absDot,0.,1.)-.20),2.);
+    return gap+.08*targetError+penalty;
+}
 struct Threat{
     std::uint64_t id=0;
     double distance2=0.;

@@ -138,9 +138,9 @@ FQuat SteelLimit(const FQuat& From,const FQuat& To,double Degrees)
 // Solve on the authored impact rotations, then blend the local result into
 // the currently playing pose. No changes to hierarchy, lengths or root motion.
 bool SteelArm(FCompactPose& Pose,int32 Side,
-              const FTransform& Target,FTransform& Reached,bool ResponsiveGuard=false)
+              const FTransform& Target,FTransform& Reached,bool ResponsiveGuard=false,bool WideGuard=false)
 {
-    const auto Limits=larpsouls::combat::adaptive_guard::pose_tuning(ResponsiveGuard);
+    const auto Limits=ResponsiveGuard&&WideGuard?larpsouls::combat::adaptive_guard::wide_pose_tuning():larpsouls::combat::adaptive_guard::pose_tuning(ResponsiveGuard);
     const auto& Bones=Pose.GetBoneContainer();
     auto Index=[&](int32 Offset)
     {
@@ -186,7 +186,11 @@ bool SteelArm(FCompactPose& Pose,int32 Side,
     // Change flexion about the elbow hinge only, even if shoulder rotation saturates.
     const FQuat BendDelta=FQuat::FindBetweenVectors(Unclamped.RotateVector(BC),NewBC);
     U.SetRotation((Shoulder.GetRotation().Inverse()*NewUpper).GetNormalized());
-    L.SetRotation(SteelLimit(LowerReference,((Unclamped*Start.GetRotation()).Inverse()*BendDelta*
+    // Guard-only: calculate the local elbow delta against the shoulder
+    // actually applied by the virtual rig's clamp. Otherwise large requested
+    // rotations can leave the solved wrist on the original side.
+    const FQuat ParentRotation=ResponsiveGuard&&WideGuard?NewUpper:(Unclamped*Start.GetRotation());
+    L.SetRotation(SteelLimit(LowerReference,(ParentRotation.Inverse()*BendDelta*
         Unclamped*Elbow.GetRotation()).GetNormalized(),Limits.elbow));
     const FTransform SolvedLower=L*(U*Shoulder);
     H.SetRotation(SteelLimit(HandReference,(SolvedLower.GetRotation().Inverse()*Target.GetRotation()).GetNormalized(),Limits.wrist));
@@ -439,25 +443,39 @@ protected:
             {
                 namespace c=larpsouls::contact;
                 const auto V=[](const FVector& P){return c::V{P.X,P.Y,P.Z};};
-                double Best=1.e20;FTransform Pick=GuardAssistGoal;
+                namespace ag=larpsouls::combat::adaptive_guard;
+                double Best=1.e20,BestGap=1.e20,BestAngle=0.;FTransform Pick=GuardAssistGoal;
+                const bool Wide=GuardSearch[0].bWide;
+                // Select on the fully raised authored guard, rather than the
+                // transitional partial pose that will no longer exist at impact.
+                FPoseContext Raised(Output);Raised=Output;
+                if(Wide&&GuardClip)
+                {
+                    FPoseContext FullGuard(Output);Extract(GuardClip,.144,FullGuard);
+                    UpperOverlay(Raised,FullGuard,1.f);
+                }
                 for(const auto& Candidate:GuardSearch)
                 {
-                    FPoseContext Trial(Output);Trial=Output;FTransform Achieved;
-                    if(!SteelArm(Trial.Pose,0,Candidate.Hand,Achieved,ResponsiveGuard))continue;
+                    FPoseContext Trial(Output);Trial=Raised;FTransform Achieved;
+                    if(!SteelArm(Trial.Pose,0,Candidate.Hand,Achieved,ResponsiveGuard,Candidate.bWide))continue;
                     const FTransform Grip=GuardSearchAttachment*Achieved;
                     const auto Pair=c::segments(V(Grip.TransformPosition(GuardSearchBase)),V(Grip.TransformPosition(GuardSearchTip)),
                         V(Candidate.EnemyBase),V(Candidate.EnemyTip));
                     const double Gap=(Pair.a-Pair.b).length();
-                    const double Score=Gap+.08*FVector::Dist(Achieved.GetLocation(),Candidate.Hand.GetLocation());
-                    if(Score<Best){Best=Score;Pick=Candidate.Hand;}
+                    const FVector D=(Grip.TransformPosition(GuardSearchTip)-Grip.TransformPosition(GuardSearchBase)).GetSafeNormal();
+                    const FVector E=(Candidate.EnemyTip-Candidate.EnemyBase).GetSafeNormal();
+                    const double Dot=FMath::Abs(FVector::DotProduct(D,E));
+                    const double Error=FVector::Dist(Achieved.GetLocation(),Candidate.Hand.GetLocation());
+                    const double Score=Wide?ag::guard_pose_score(Gap,Error,Dot):Gap+.08*Error;
+                    if(Score<Best){Best=Score;Pick=Candidate.Hand;BestGap=Gap;BestAngle=FMath::RadiansToDegrees(FMath::Acos(FMath::Clamp(Dot,0.,1.)));}
                 }
                 GuardChoice=Pick;bGuardChoiceMade=true;GuardChoiceBlend=0.f;
-                UE_LOG(LogTemp,Log,TEXT("LSGuardPoseSearch: %d candidates best achieved score=%.2f"),GuardSearch.Num(),Best);
+                UE_LOG(LogTemp,Log,TEXT("LSGuardPoseSearch: %d candidates best achieved score=%.2f gap=%.2f crossAngle=%.1f"),GuardSearch.Num(),Best,BestGap,BestAngle);
             }
             FPoseContext Corrected(Output);Corrected=Output;
             FTransform Reached;
             const FTransform GoalPose=bGuardChoiceMade?GuardChoice:GuardAssistGoal;
-            if(SteelArm(Corrected.Pose,0,GoalPose,Reached,ResponsiveGuard))
+            if(SteelArm(Corrected.Pose,0,GoalPose,Reached,ResponsiveGuard,bGuardChoiceMade&&!GuardSearch.IsEmpty()&&GuardSearch[0].bWide))
             {
                 FAnimationPoseData Live(Output),Goal(Corrected);
                 FAnimationRuntime::BlendTwoPosesTogetherInPlace(Live,Goal,1.f-FMath::Clamp(GuardAssistWeight*GuardWeight*(GuardSearch.IsEmpty()?1.f:bGuardChoiceMade?GuardChoiceBlend:0.f),0.f,1.f));
