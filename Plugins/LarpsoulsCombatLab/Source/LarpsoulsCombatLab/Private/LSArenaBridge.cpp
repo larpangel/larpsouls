@@ -2,6 +2,7 @@
 #include "LSArenaHud.h"
 #include "LSArmedEnemies.h"
 #include "LSBladeArc.h"
+#include "LSNormalSlashSpeed.h"
 #include "LSSwordAnimInstance.h"
 #include "LSWeaponVisualSettings.h"
 #include "LSFirstPersonSwordViewModel.h"
@@ -866,7 +867,7 @@ bool ULSArenaBridge::StartSlash(bool bSkill,float Fraction)
     // remains author-tunable. Normalize once per swing to the actual montage.
     const auto* SwordAnim=Cast<ULSSwordAnimInstance>(Anim);
     const bool bAuthored=State->bSwordV5&&SwordAnim&&SwordAnim->IsAuthored();
-    const float Duration=FMath::Max(.1f,bSkill?(bAuthored?S->AuthoredSkillSeconds:S->SkillSwingSeconds):S->NormalSwingSeconds);
+    const float Duration=FMath::Max(.1f,bSkill?(bAuthored?S->AuthoredSkillSeconds:S->SkillSwingSeconds):S->NormalSwingSeconds / LSNormalSlashSpeed());
     if(!FMath::IsFinite(Duration)||(bSkill&&!Technique)||!FMath::IsFinite(S->BladeSweepRadius))return false;
     const double Open=bSkill?Technique->Tuning.WindupMS/(Duration*1000.):(bAuthored?(bAlternate?S->AuthoredAlternateOpen:S->AuthoredNormalOpen):S->NormalActiveOpen);
     const double Close=bSkill?(static_cast<double>(Technique->Tuning.WindupMS)+Technique->Tuning.ActiveMS)/(Duration*1000.):(bAuthored?(bAlternate?S->AuthoredAlternateClose:S->AuthoredNormalClose):S->NormalActiveClose);

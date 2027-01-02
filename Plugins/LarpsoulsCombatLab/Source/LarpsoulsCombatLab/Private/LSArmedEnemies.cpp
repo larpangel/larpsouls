@@ -1,5 +1,6 @@
 #include "LSArmedEnemies.h"
 #include "LSBladeArc.h"
+#include "LSNormalSlashSpeed.h"
 #include "DrawDebugHelpers.h"
 #include "LSHitReaction.h"
 #include "LSArenaBridge.h"
@@ -436,7 +437,7 @@ bool StartStrike(FLSArmedBot& B,ACharacter* Player,const larpsouls::enemy::Rules
     auto* Clip=Graph->AttackClip(Medium,Alt);
     const double Open=Medium?boss::medium_open:(Alt?S->AuthoredAlternateOpen:S->AuthoredNormalOpen);
     const double Close=Medium?boss::medium_close:(Alt?S->AuthoredAlternateClose:S->AuthoredNormalClose);
-    const double Duration=B.bBoss?Spec.duration:R.duration;
+    const double Duration=(B.bBoss?Spec.duration:R.duration)/LSNormalSlashSpeed();
     if(!Clip||!(Open>0&&Open<Close&&Close<1))return false;
     auto* M=Graph->PlaySlotAnimationAsDynamicMontage(Clip,ULSSwordAnimInstance::SwordSlot,
         .04f,.08f,float(Clip->GetPlayLength()/Duration),1,0.f,0.f);
