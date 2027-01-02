@@ -57,6 +57,7 @@ private:
     void PreparePlayerGuard(ACharacter* Player,float DeltaSeconds);
     void ClearPlayerGuard();
     TWeakObjectPtr<ACharacter> GuardTrackPlayer,GuardPlanEnemy;
+    bool bGuardPlanHigh=false;
     uint64 GuardPlanSerial=0;
     FTransform GuardPlanLocal=FTransform::Identity;
     double NextGuardPlanAt=-1.;

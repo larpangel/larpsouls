@@ -236,7 +236,7 @@ int main(){
         // Known animations remain deterministic; a missing forecast never
         // delays A or changes the B pose.
         assert(a::prefer_high_guard(true,false,left,right));
-        assert(!a::prefer_high_guard(false,true,left,right));
+        assert(a::prefer_high_guard(false,true,left,right)==(left<-28.&&right>38.&&left+right>0.));
         assert(a::prefer_high_guard(false,false,left,right)==(left<-16.&&right>24.));
         assert(a::begin_guard_plan(false,true,0.,1.));
         assert(!a::begin_guard_plan(true,true,2.,1.));
@@ -249,5 +249,23 @@ int main(){
         ++guardPreference;
     }
     std::printf("virtual high-guard preference and bounded blending checks=%d\n",guardPreference);
+    using Family=a::GuardClipFamily;
+    assert(a::guard_clip_family("GS_Attack_A_Fast")==Family::A);
+    assert(a::guard_clip_family("GS_Attack_A_Med")==Family::A);
+    assert(a::guard_clip_family("GS_Attack_A_Heavy")==Family::A);
+    assert(a::guard_clip_family("GS_Attack_B_Fast")==Family::B);
+    assert(a::guard_clip_family("GS_Attack_B_Med")==Family::B);
+    assert(a::guard_clip_family("GS_Attack_C_Fast")==Family::Unknown);
+    assert(a::guard_clip_family("GS_Attack_A")==Family::Unknown);
+    assert(a::guard_clip_family("")==Family::Unknown);
+    int contactBlend=0;
+    for(int i=0;i<100000;++i){
+        const double t=.11*q(rng), v=a::guard_contact_visual_blend(t);
+        assert(v>=0.&&v<=1.);
+        assert(a::guard_contact_visual_blend(t+.001)>=v);
+        assert(a::guard_contact_visual_blend(0.)==0.&&a::guard_contact_visual_blend(.055)==1.);
+        ++contactBlend;
+    }
+    std::printf("guard animation family and contact presentation checks=%d\n",contactBlend+8);
     std::printf("adaptive outcomes=%d selection=%d bounded offsets=%d timing=%d virtual gap checks=%d and 6 fixed state checks\n",outcomes,selection,offsets,timing,geometry);
 }

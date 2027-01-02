@@ -274,6 +274,14 @@ protected:
                 // Critical damping with a bounded outward displacement from contact.
                 FTransform Goal=A->SteelWorld;
                 Goal.SetLocation(A->SteelTarget());
+                ContactHighGuard=A->bSteelHighGuard;
+                if(ContactHighGuard&&A->bSteelHasGuardVisual)
+                {
+                    FTransform Visual=A->SteelGuardVisualWorld;
+                    Visual.AddToTranslation(Goal.GetLocation()-A->SteelWorld.GetLocation());
+                    FTransform Blended;Blended.Blend(Goal,Visual,float(larpsouls::combat::adaptive_guard::guard_contact_visual_blend(A->SteelAge)));
+                    Goal=Blended;
+                }
                 ContactGoal=Goal.GetRelativeTransform(Mesh->GetComponentTransform());
                 TwoHands=A->bSteelTwoHands;
                 ContactGrip=A->SteelGrip;
@@ -502,7 +510,7 @@ protected:
             else {Held=Output;UpperOverlay(Held,Source,1.f);}
             if(Authored&&!Guard)AimAttack(Held,AimAxis,ContactPitch);
             FTransform Reached;
-            if(SteelArm(Held.Pose,0,ContactGoal,Reached))
+            if(SteelArm(Held.Pose,0,ContactGoal,Reached,ContactHighGuard,ContactHighGuard))
             {
                 if(TwoHands)
                 {
@@ -536,6 +544,7 @@ private:
     double ContactPhase=-1.,ContactPitch=0.;
     bool TwoHands=false;
     double ContactWeight=0.;
+    bool ContactHighGuard=false;
     float WristRoll=0.f;
     TArray<UAnimSequence*> Clips,AirClips;
     UAnimSequence* GuardClip=nullptr;
@@ -612,7 +621,7 @@ void ULSSwordAnimInstance::SetSteelSource(UAnimSequence* Clip)
     bClashBiasPlanned=false;ClashBiasAge=100.;ClashBiasETA=0.;ClashBiasLocal=FVector::ZeroVector;
 }
 
-void ULSSwordAnimInstance::BeginSteelContact(const FTransform& HandWorld,const FVector& OutwardWorld,float HoldSeconds,float RetreatCM,double Phase,bool bBind)
+void ULSSwordAnimInstance::BeginSteelContact(const FTransform& HandWorld,const FVector& OutwardWorld,float HoldSeconds,float RetreatCM,double Phase,bool bBind,bool bHighGuard,const FTransform* HighGuardVisual)
 {
     check(IsInGameThread());
     CancelSteelContact();
@@ -621,6 +630,10 @@ void ULSSwordAnimInstance::BeginSteelContact(const FTransform& HandWorld,const F
        !FMath::IsFinite(HoldSeconds)||!FMath::IsFinite(RetreatCM))return;
     if(!FMath::IsFinite(Phase)||Phase>1.||(Phase>=0.&&!SteelSource))return;
     SteelPhase=Phase;
+    bSteelHighGuard=bHighGuard&&Phase<0.;
+    bSteelHasGuardVisual=bSteelHighGuard&&HighGuardVisual&&!HighGuardVisual->ContainsNaN()&&HighGuardVisual->GetRotation().IsNormalized();
+    if(bSteelHasGuardVisual)SteelGuardVisualWorld=*HighGuardVisual;
+    if(bSteelHighGuard)UE_LOG(LogTemp,Log,TEXT("LSGuardPose: high contact presentation retained fallback=%d"),int32(bSteelHasGuardVisual));
     SteelPitch=0.;
     if(auto* Owner=TryGetPawnOwner())
     {

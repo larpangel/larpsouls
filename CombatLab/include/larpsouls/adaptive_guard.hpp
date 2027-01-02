@@ -1,6 +1,7 @@
 #pragma once
 #include "contact_geometry.hpp"
 #include "sword_defense.hpp"
+#include <string_view>
 namespace larpsouls::combat::adaptive_guard {
 // Virtual mannequin guard presentation; never changes collision authority.
 struct PoseTuning {
@@ -29,10 +30,26 @@ inline double micro_envelope(double age,double eta){
 // Select a virtual guard animation for the committed clip. A known A is
 // always high; B is unchanged; an unclassified clip may use the high
 // silhouette only with a clear measured/forecast left-to-right visual path.
+enum class GuardClipFamily { Unknown, A, B };
+inline GuardClipFamily guard_clip_family(std::string_view name){
+    if(name.substr(0,12)=="GS_Attack_A_")return GuardClipFamily::A;
+    if(name.substr(0,12)=="GS_Attack_B_")return GuardClipFamily::B;
+    return GuardClipFamily::Unknown;
+}
+// A continuous visual-only transition from the actual contact pose to
+// its already-selected high-guard presentation, never a collision sample.
+inline double guard_contact_visual_blend(double age){
+    if(!std::isfinite(age)||age<=0.)return 0.;
+    const double t=std::clamp(age/.055,0.,1.);
+    return t*t*(3.-2.*t);
+}
 inline bool prefer_high_guard(bool clipA,bool clipB,double leftStart,double travelRight){
     if(clipA)return true;
-    if(clipB)return false;
-    return std::isfinite(leftStart)&&std::isfinite(travelRight)&&leftStart<-16.&&travelRight>24.;
+    if(!std::isfinite(leftStart)||!std::isfinite(travelRight))return false;
+    // For a known B, require an unmistakable predicted crossing of
+    // the defender's virtual center plane. Otherwise preserve its guard.
+    if(clipB)return leftStart<-28.&&travelRight>38.&&leftStart+travelRight>0.;
+    return leftStart<-16.&&travelRight>24.;
 }
 inline bool begin_guard_plan(bool samePlan,bool high,double now,double next){
     return !samePlan&&(high||(std::isfinite(now)&&std::isfinite(next)&&now>=next));

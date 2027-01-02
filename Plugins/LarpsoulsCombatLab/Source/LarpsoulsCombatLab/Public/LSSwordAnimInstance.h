@@ -26,7 +26,7 @@ public:
     const UAnimSequence* SteelClip() const { return SteelSource.Get(); }
     void SetSteelSource(UAnimSequence* Clip);
     // HandWorld is the right hand bone at the instant of steel contact.
-    void BeginSteelContact(const FTransform& HandWorld,const FVector& OutwardWorld,float HoldSeconds,float RetreatCM,double Phase,bool bBind=false);
+    void BeginSteelContact(const FTransform& HandWorld,const FVector& OutwardWorld,float HoldSeconds,float RetreatCM,double Phase,bool bBind=false,bool bHighGuard=false,const FTransform* HighGuardVisual=nullptr);
     bool IsSteelBindPoseActive() const { return bSteelBind&&SteelAge<SteelHold; }
     bool HoldsGuardContactPose() const { return SteelPhase<0.&&SteelAge<SteelHold+.16f; }
     void SetSteelBindOffset(const FVector& Offset);
@@ -39,7 +39,7 @@ public:
     void EndSteelBind(const FVector& OutwardWorld,float RetreatCM);
     void DrawSteelError() const;
     FVector SteelTarget() const;
-    void CancelSteelContact(){SteelAge=100.f;SteelHold=0.f;bSteelBind=false;SteelBindOffset=FVector::ZeroVector;}
+    void CancelSteelContact(){SteelAge=100.f;SteelHold=0.f;bSteelBind=false;bSteelHighGuard=false;bSteelHasGuardVisual=false;SteelBindOffset=FVector::ZeroVector;}
     virtual void NativeInitializeAnimation() override;
 protected:
     virtual FAnimInstanceProxy* CreateAnimInstanceProxy() override;
@@ -55,7 +55,8 @@ private:
     bool bSprintVisual=false,bChargeVisual=false,bAttackVisual=false;
     FTransform SteelWorld=FTransform::Identity,SteelGrip=FTransform::Identity;
     FVector SteelOut=FVector::ZeroVector,SteelBindOffset=FVector::ZeroVector;
-    bool bSteelBind=false,bAdaptiveGuard=false;
+    bool bSteelBind=false,bAdaptiveGuard=false,bSteelHighGuard=false,bSteelHasGuardVisual=false;
+    FTransform SteelGuardVisualWorld=FTransform::Identity;
     FTransform AdaptiveGuardLocal=FTransform::Identity,GuardCandidateAttachment=FTransform::Identity;
     TArray<FLSGuardPoseCandidate> GuardCandidates;
     uint32 GuardCandidateRevision=0;
