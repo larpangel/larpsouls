@@ -1,5 +1,6 @@
 #include "LSSettingsSubsystem.h"
 #include "LarpsoulsSettingsMenu.h"
+#include "LarpsoulsOptions.h"
 #include "Engine/World.h"
 #include "GameFramework/PlayerController.h"
 #include "InputCoreTypes.h"
@@ -18,6 +19,8 @@ void ULSSettingsSubsystem::Tick(float DeltaTime)
     UWorld* W = GetWorld();
     if (!W || W->GetNetMode() != NM_Standalone) return;
     APlayerController* PC = W->GetFirstPlayerController();
+    if(!bAppliedDisplay&&IsValid(PC)&&PC->IsLocalController())
+    {bAppliedDisplay=true;ULSOptionsLibrary::ApplyFrameRateLimit(ULSOptionsLibrary::LoadOptions().MaxFPS);}
     if (Menu)
     {
         if (!IsValid(PC) || Owner.Get() != PC) Close();

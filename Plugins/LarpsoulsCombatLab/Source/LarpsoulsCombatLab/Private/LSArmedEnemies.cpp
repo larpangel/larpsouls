@@ -1,4 +1,5 @@
 #include "LSArmedEnemies.h"
+#include "LSHitReaction.h"
 #include "LSArenaBridge.h"
 #include "LSSwordAnimInstance.h"
 #include "LSWeaponVisualSettings.h"
@@ -535,8 +536,8 @@ bool ULSArmedEnemies::DoesSupportWorldType(EWorldType::Type Type) const
 void ULSArmedEnemies::Initialize(FSubsystemCollectionBase& Collection)
 {
     Super::Initialize(Collection);
-    if (bEnabled)
-        TickHandle=FWorldDelegates::OnWorldPostActorTick.AddUObject(this,&ULSArmedEnemies::AfterActors);
+    HitReactions=MakeShared<FLSHitReactionTracker>();
+    TickHandle=FWorldDelegates::OnWorldPostActorTick.AddUObject(this,&ULSArmedEnemies::AfterActors);
 }
 
 void ULSArmedEnemies::Deinitialize()
@@ -544,7 +545,7 @@ void ULSArmedEnemies::Deinitialize()
     if (TickHandle.IsValid()) FWorldDelegates::OnWorldPostActorTick.Remove(TickHandle);
     for (const auto& B:Bots)
         LSArmed::Release(*B,LSArmed::Alive(B->Pawn.Get(),TEXT("BP_CombatEnemy_C")));
-    Bots.Reset();
+    Bots.Reset();HitReactions.Reset();
     Super::Deinitialize();
 }
 
@@ -552,6 +553,8 @@ void ULSArmedEnemies::AfterActors(UWorld* World,ELevelTick TickType,float DeltaS
 {
     if (World!=GetWorld() || !World || World->GetNetMode()!=NM_Standalone ||
         TickType!=LEVELTICK_All || DeltaSeconds<=0.f || !World->HasBegunPlay()) return;
+    if(HitReactions)HitReactions->Update(World,World->GetTimeSeconds(),ULSOptionsLibrary::LoadOptions().HitReactionMS);
+    if(!bEnabled)return;
     const auto* S=GetDefault<ULSWeaponVisualSettings>();
     const larpsouls::enemy::Rules R{PursuitCm,CommitCm,ContactLimitCm,CrowdCm,FacingCos,
                                   CooldownSeconds,StaggerSeconds,SwingSeconds};

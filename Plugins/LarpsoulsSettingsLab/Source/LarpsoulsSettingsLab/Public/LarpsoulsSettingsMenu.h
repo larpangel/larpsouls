@@ -33,6 +33,8 @@ private:
     UPROPERTY(Transient) TObjectPtr<USpinBox> FOVNumber;
     UPROPERTY(Transient) TObjectPtr<UCheckBox> Invert;
     UPROPERTY(Transient) TObjectPtr<UComboBoxString> Graphics;
+    UPROPERTY(Transient) TObjectPtr<USpinBox> FPSLimit;
+    UPROPERTY(Transient) TObjectPtr<USpinBox> HitReaction;
     UPROPERTY(Transient) TObjectPtr<UComboBoxString> ChargeControls;
     UPROPERTY(Transient) TObjectPtr<USpinBox> ImpactIntensity;
     UPROPERTY(Transient) TObjectPtr<USpinBox> ImpactDuration;
@@ -74,6 +76,8 @@ private:
     UFUNCTION() void ParryFeedbackChanged(float V);
     UFUNCTION() void SkillMinChargeChanged(float V);
     UFUNCTION() void SkillFullChargeChanged(float V);
+    UFUNCTION() void FPSLimitChanged(float V);
+    UFUNCTION() void HitReactionChanged(float V);
     UFUNCTION() void GraphicsChanged(FString Item,ESelectInfo::Type SelectionType);
     UFUNCTION() void ChargeControlsChanged(FString Item,ESelectInfo::Type SelectionType);
     UFUNCTION() void ApplyOptions();

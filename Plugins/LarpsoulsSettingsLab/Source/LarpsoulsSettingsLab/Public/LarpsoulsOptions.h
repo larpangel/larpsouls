@@ -30,6 +30,8 @@ struct FLSOptions
     float FOV = 90.0f;
     UPROPERTY(EditAnywhere, BlueprintReadWrite, Category="Graphics")
     ELSGraphicsProfile GraphicsProfile = ELSGraphicsProfile::Laptop;
+    UPROPERTY(EditAnywhere, BlueprintReadWrite, Category="Graphics",meta=(ClampMin="0",ClampMax="500"))
+    int32 MaxFPS = 60;
     // Visual-only, local camera impact settings. Zero intensity disables the effect.
     UPROPERTY(EditAnywhere, BlueprintReadWrite, Category="Experimental")
     float ImpactShakeIntensity = 0.65f;
@@ -51,6 +53,8 @@ struct FLSOptions
     int32 ParryWindowMS = 220;
     UPROPERTY(EditAnywhere, BlueprintReadWrite, Category="Experimental")
     int32 ParryStunMS = 850;
+    UPROPERTY(EditAnywhere, BlueprintReadWrite, Category="Experimental",meta=(ClampMin="60",ClampMax="600"))
+    int32 HitReactionMS = 180;
     UPROPERTY(EditAnywhere, BlueprintReadWrite, Category="Experimental")
     int32 SkillMinimumChargeMS = 250;
     UPROPERTY(EditAnywhere, BlueprintReadWrite, Category="Experimental")
@@ -87,6 +91,7 @@ public:
     static FLSOptions LoadOptions();
     UFUNCTION(BlueprintCallable, Category="Larpsouls|Options")
     static bool SaveOptions(const FLSOptions& Options);
+    static bool ApplyFrameRateLimit(int32 Limit);
     UFUNCTION(BlueprintPure, Category="Larpsouls|Options")
     static bool IsValidOptions(const FLSOptions& Options);
     UFUNCTION(BlueprintPure, Category="Larpsouls|Options")

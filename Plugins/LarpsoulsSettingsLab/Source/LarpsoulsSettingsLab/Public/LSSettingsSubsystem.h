@@ -22,6 +22,7 @@ private:
     UPROPERTY(Transient) TObjectPtr<ULSSettingsMenu> Menu;
     TWeakObjectPtr<APlayerController> Owner;
     bool bPreviousCursor = false;
+    bool bAppliedDisplay = false;
     bool bPausedByUs = false;
 };
 

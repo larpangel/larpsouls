@@ -1,6 +1,9 @@
 #include "LarpsoulsOptions.h"
 #include "LarpsoulsMouseMath.h"
 #include "Modules/ModuleManager.h"
+#include "Engine/Engine.h"
+#include "GameFramework/GameUserSettings.h"
+#include "HAL/IConsoleManager.h"
 
 IMPLEMENT_MODULE(FDefaultModuleImpl,LarpsoulsSettingsLab)
 namespace {
@@ -20,6 +23,8 @@ bool ULSOptionsLibrary::IsValidOptions(const FLSOptions& O)
 {
     return larpsouls::settings::valid(ToProfile(O)) && FMath::IsFinite(O.FOV) &&
         O.FOV>=60.0f && O.FOV<=120.0f &&
+        (O.MaxFPS==0||(O.MaxFPS>=20&&O.MaxFPS<=500))&&
+        O.HitReactionMS>=60&&O.HitReactionMS<=600&&
         FMath::IsFinite(O.ImpactShakeIntensity) && O.ImpactShakeIntensity>=0.f && O.ImpactShakeIntensity<=2.f &&
         O.ImpactShakeDurationMS>=60 && O.ImpactShakeDurationMS<=250 &&
         FMath::IsFinite(O.FirstPersonSwordSize) && O.FirstPersonSwordSize>=.4f && O.FirstPersonSwordSize<=1.f &&
@@ -44,7 +49,22 @@ bool ULSOptionsLibrary::SaveOptions(const FLSOptions& O)
     ULSOptionsStore* Store=GetMutableDefault<ULSOptionsStore>();
     Store->Options=O;
     Store->SaveConfig();
+    ApplyFrameRateLimit(O.MaxFPS);
     return true;
+}
+bool ULSOptionsLibrary::ApplyFrameRateLimit(int32 Limit)
+{
+    if(Limit!=0&&(Limit<20||Limit>500))return false;
+    if(GEngine)
+        if(auto* Settings=GEngine->GetGameUserSettings())Settings->SetFrameRateLimit(float(Limit));
+    auto* Cap=IConsoleManager::Get().FindConsoleVariable(TEXT("t.MaxFPS"));
+    if(!Cap)return false;
+    // A deliberate setting change overrides the old local playtest console cap,
+    // without applying unrelated graphics presets or changing VSync.
+    Cap->SetWithCurrentPriority(float(Limit),NAME_None,ECVF_SetByConsole,ECVF_SetByGameSetting);
+    const bool Applied=FMath::IsNearlyEqual(Cap->GetFloat(),float(Limit));
+    UE_LOG(LogTemp,Log,TEXT("LSDisplay: MaxFPS requested=%d effective=%.0f applied=%d"),Limit,Cap->GetFloat(),Applied?1:0);
+    return Applied;
 }
 bool ULSOptionsLibrary::GetMouseMatch(const FLSOptions& O,float& EDPI,float& CM,float& Yaw,float& Pitch)
 {

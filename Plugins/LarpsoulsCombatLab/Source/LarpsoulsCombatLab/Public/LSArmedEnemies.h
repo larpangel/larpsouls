@@ -5,6 +5,7 @@
 #include "LSArmedEnemies.generated.h"
 
 struct FLSArmedBot;
+class FLSHitReactionTracker;
 
 // Standalone template arena only. Restart PIE to change ownership or tuning.
 UCLASS(Config=Game, DefaultConfig)
@@ -30,6 +31,7 @@ public:
 private:
     void AfterActors(UWorld* World,ELevelTick TickType,float DeltaSeconds);
     TArray<TSharedPtr<FLSArmedBot>> Bots;
+    TSharedPtr<FLSHitReactionTracker> HitReactions;
     FDelegateHandle TickHandle;
     double NextScan = 0;
     bool bWarned = false;

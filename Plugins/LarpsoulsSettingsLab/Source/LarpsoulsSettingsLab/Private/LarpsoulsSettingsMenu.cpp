@@ -83,6 +83,9 @@ TSharedRef<SWidget> ULSSettingsMenu::RebuildWidget()
         Add(Box,Label(WidgetTree,TEXT("DISPLAY"),13,Muted));
         Graphics=WidgetTree->ConstructWidget<UComboBoxString>();Graphics->AddOption(TEXT("Laptop"));Graphics->AddOption(TEXT("Cinematic"));
         AddRow(WidgetTree,Box,TEXT("Requested graphics profile"),Graphics);
+        FPSLimit=Number(WidgetTree,0.f,500.f,5.f);
+        AddRow(WidgetTree,Box,TEXT("Maximum FPS (0 = uncapped)"),FPSLimit);
+        Add(Box,Label(WidgetTree,TEXT("Default 60 for laptop battery and heat. Apply to change the live cap."),13,Muted));
         Add(Box,Label(WidgetTree,TEXT("COMBAT CONTROLS"),13,Muted));
         ChargeControls=WidgetTree->ConstructWidget<UComboBoxString>();
         ChargeControls->AddOption(ChargeName(ELSChargeInputMode::DedicatedKey));
@@ -114,6 +117,8 @@ TSharedRef<SWidget> ULSSettingsMenu::RebuildWidget()
         AddRow(WidgetTree,Box,TEXT("Impact shake strength (0 = off)"),ImpactIntensity);
         AddRow(WidgetTree,Box,TEXT("Impact shake duration (ms)"),ImpactDuration);
         AddRow(WidgetTree,Box,TEXT("Feedback on solid scenery"),ImpactSurfaces);
+        HitReaction=Number(WidgetTree,60.f,600.f,20.f);
+        AddRow(WidgetTree,Box,TEXT("Ordinary hit reaction duration (ms)"),HitReaction);
         Add(Box,Label(WidgetTree,TEXT("Visual only; aim and damage are unchanged. Applies to the next strike."),13,Muted));
         Add(Box,Label(WidgetTree,TEXT("EXPERIMENTAL / FIRST PERSON SWORD"),13,Muted));
         FPPSwordSize=Number(WidgetTree,.4f,1.f,.02f);FPPSwordMotion=Number(WidgetTree,0.f,1.f,.05f);
@@ -160,6 +165,8 @@ TSharedRef<SWidget> ULSSettingsMenu::RebuildWidget()
         ParryFeedback->OnValueChanged.AddDynamic(this,&ULSSettingsMenu::ParryFeedbackChanged);
         SkillMinCharge->OnValueChanged.AddDynamic(this,&ULSSettingsMenu::SkillMinChargeChanged);
         SkillFullCharge->OnValueChanged.AddDynamic(this,&ULSSettingsMenu::SkillFullChargeChanged);
+        FPSLimit->OnValueChanged.AddDynamic(this,&ULSSettingsMenu::FPSLimitChanged);
+        HitReaction->OnValueChanged.AddDynamic(this,&ULSSettingsMenu::HitReactionChanged);
         Graphics->OnSelectionChanged.AddDynamic(this,&ULSSettingsMenu::GraphicsChanged);
         ChargeControls->OnSelectionChanged.AddDynamic(this,&ULSSettingsMenu::ChargeControlsChanged);
         ResetButton->OnClicked.AddDynamic(this,&ULSSettingsMenu::ResetOptions);
@@ -173,7 +180,7 @@ void ULSSettingsMenu::NativeConstruct()
 }
 void ULSSettingsMenu::Refresh()
 {
-    if(!SensSlider||!SensNumber||!RefDPI||!GameDPI||!Invert||!FOVNumber||!Graphics||!ImpactIntensity||!ImpactDuration||!ImpactSurfaces||!FPPSwordSize||!FPPSwordMotion||!FPPSwordRight||!FPPSwordDown||!SwordSwingVolume||!SwordImpactVolume||!SwordChargeVolume||!ChargeControls||!HudLength||!ParryWindow||!ParrySlider||!ParryStun||!ParryFeedback||!SkillMinCharge||!SkillFullCharge)return;
+    if(!SensSlider||!SensNumber||!RefDPI||!GameDPI||!Invert||!FOVNumber||!Graphics||!ImpactIntensity||!ImpactDuration||!ImpactSurfaces||!FPPSwordSize||!FPPSwordMotion||!FPPSwordRight||!FPPSwordDown||!SwordSwingVolume||!SwordImpactVolume||!SwordChargeVolume||!ChargeControls||!HudLength||!ParryWindow||!ParrySlider||!ParryStun||!ParryFeedback||!SkillMinCharge||!SkillFullCharge||!FPSLimit||!HitReaction)return;
     bRefreshing=true;
     SensSlider->SetValue(FMath::Min(10.f,Draft.CS2Sensitivity));SensNumber->SetValue(Draft.CS2Sensitivity);
     RefDPI->SetValue(Draft.ReferenceDPI);GameDPI->SetValue(Draft.ActualDPI);
@@ -186,6 +193,7 @@ void ULSSettingsMenu::Refresh()
     ParryWindow->SetValue(Draft.ParryWindowMS);ParrySlider->SetValue(Draft.ParryWindowMS);
     ParryStun->SetValue(Draft.ParryStunMS);ParryFeedback->SetValue(Draft.ParryFeedbackIntensity);
     SkillMinCharge->SetValue(Draft.SkillMinimumChargeMS);SkillFullCharge->SetValue(Draft.SkillFullChargeMS);
+    FPSLimit->SetValue(Draft.MaxFPS);HitReaction->SetValue(Draft.HitReactionMS);
     Graphics->SetSelectedOption(Draft.GraphicsProfile==ELSGraphicsProfile::Laptop?TEXT("Laptop"):TEXT("Cinematic"));
     ChargeControls->SetSelectedOption(ChargeName(Draft.ChargeInputMode));
     bRefreshing=false;RefreshMatch();
@@ -228,6 +236,15 @@ void ULSSettingsMenu::SkillFullChargeChanged(float V)
     Draft.SkillFullChargeMS=FMath::Max(FMath::RoundToInt(FMath::Clamp(V,300.f,1600.f)),Draft.SkillMinimumChargeMS+40);
     bRefreshing=true;SkillFullCharge->SetValue(Draft.SkillFullChargeMS);bRefreshing=false;
 }
+void ULSSettingsMenu::FPSLimitChanged(float V)
+{
+    if(bRefreshing||!FMath::IsFinite(V))return;
+    const int32 N=FMath::RoundToInt(FMath::Clamp(V,0.f,500.f));
+    Draft.MaxFPS=N==0?0:FMath::Max(20,N);
+    bRefreshing=true;FPSLimit->SetValue(Draft.MaxFPS);bRefreshing=false;
+}
+void ULSSettingsMenu::HitReactionChanged(float V)
+{if(!bRefreshing&&FMath::IsFinite(V))Draft.HitReactionMS=FMath::RoundToInt(FMath::Clamp(V,60.f,600.f));}
 void ULSSettingsMenu::GraphicsChanged(FString Item,ESelectInfo::Type SelectionType){(void)SelectionType;if(!bRefreshing)Draft.GraphicsProfile=Item==TEXT("Cinematic")?ELSGraphicsProfile::Cinematic:ELSGraphicsProfile::Laptop;}
 void ULSSettingsMenu::ChargeControlsChanged(FString Item,ESelectInfo::Type SelectionType)
 {
