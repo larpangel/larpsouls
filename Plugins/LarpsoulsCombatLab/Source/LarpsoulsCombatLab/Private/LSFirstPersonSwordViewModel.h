@@ -24,6 +24,13 @@ protected:
 private:
     UCameraComponent* FindPresentationCamera() const;
     void RestoreWorldVisibility();
+    void SuppressWorldVisibility();
+    bool UpdateNativePoseCopy(UCameraComponent* Camera,UStaticMeshComponent* Source,USkeletalMeshComponent* Mesh);
+    void ReleaseNativePoseCopy();
+    UPROPERTY(Transient) TObjectPtr<USkeletalMeshComponent> NativePoseMesh;
+    TWeakObjectPtr<UCameraComponent> NativeCamera;
+    bool bNativeAttempted=false,bNativeActive=false;
+    float NativeOldScale=.25f,NativeOldFov=90.f;
     TWeakObjectPtr<UStaticMeshComponent> SourceSword;
     TWeakObjectPtr<USkeletalMeshComponent> PoseMesh;
     TWeakObjectPtr<UPrimitiveComponent> SourceTrail;

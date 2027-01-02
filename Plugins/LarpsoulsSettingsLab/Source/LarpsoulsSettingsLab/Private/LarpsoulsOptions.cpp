@@ -29,6 +29,7 @@ bool ULSOptionsLibrary::IsValidOptions(const FLSOptions& O)
         FMath::IsFinite(O.SwordSwingVolume)&&O.SwordSwingVolume>=0.f&&O.SwordSwingVolume<=1.5f&&
         FMath::IsFinite(O.SwordImpactVolume)&&O.SwordImpactVolume>=0.f&&O.SwordImpactVolume<=1.5f&&
         FMath::IsFinite(O.SwordChargeVolume)&&O.SwordChargeVolume>=0.f&&O.SwordChargeVolume<=1.5f&&
+        (O.ChargeInputMode==ELSChargeInputMode::DedicatedKey||O.ChargeInputMode==ELSChargeInputMode::HoldLMB||O.ChargeInputMode==ELSChargeInputMode::LegacyChord)&&
         (O.GraphicsProfile==ELSGraphicsProfile::Laptop||O.GraphicsProfile==ELSGraphicsProfile::Cinematic);
 }
 bool ULSOptionsLibrary::SaveOptions(const FLSOptions& O)

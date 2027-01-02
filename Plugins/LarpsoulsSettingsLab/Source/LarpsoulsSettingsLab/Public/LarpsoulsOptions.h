@@ -6,6 +6,9 @@
 UENUM(BlueprintType)
 enum class ELSGraphicsProfile : uint8 { Laptop, Cinematic };
 
+UENUM(BlueprintType)
+enum class ELSChargeInputMode : uint8 { DedicatedKey, HoldLMB, LegacyChord };
+
 USTRUCT(BlueprintType)
 struct FLSOptions
 {
@@ -42,6 +45,8 @@ struct FLSOptions
     float FirstPersonSwordRightCM = 30.f;
     UPROPERTY(EditAnywhere, BlueprintReadWrite, Category="Experimental")
     float FirstPersonSwordDownCM = 29.f;
+    UPROPERTY(EditAnywhere, BlueprintReadWrite, Category="Combat Controls")
+    ELSChargeInputMode ChargeInputMode=ELSChargeInputMode::HoldLMB;
     UPROPERTY(EditAnywhere, BlueprintReadWrite, Category="Combat Audio")
     float SwordSwingVolume = .7f;
     UPROPERTY(EditAnywhere, BlueprintReadWrite, Category="Combat Audio")

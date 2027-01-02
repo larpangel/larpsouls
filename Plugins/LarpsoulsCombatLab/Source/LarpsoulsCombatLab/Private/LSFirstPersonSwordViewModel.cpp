@@ -8,6 +8,9 @@
 #include "GameFramework/PlayerController.h"
 #include "GameFramework/Pawn.h"
 #include "Math/RotationMatrix.h"
+#include "Animation/AnimBlueprintGeneratedClass.h"
+#include "Animation/AnimInstance.h"
+#include "Engine/SkeletalMesh.h"
 
 namespace
 {
@@ -60,8 +63,130 @@ void ULSFirstPersonSwordViewModel::RestoreWorldVisibility()
     if(auto* Trail=SourceTrail.Get())Trail->SetOwnerNoSee(bOldTrailOwnerNoSee);
     bSuppressWorld=false;
 }
+void ULSFirstPersonSwordViewModel::SuppressWorldVisibility()
+{
+    if(bSuppressWorld)return;
+    if(auto* Sword=SourceSword.Get()){bOldSwordOwnerNoSee=Sword->bOwnerNoSee;Sword->SetOwnerNoSee(true);}
+    if(auto* Trail=SourceTrail.Get()){bOldTrailOwnerNoSee=Trail->bOwnerNoSee;Trail->SetOwnerNoSee(true);}
+    bSuppressWorld=true;
+    UE_LOG(LogTemp,Log,TEXT("LSArena: owner-only first-person sword viewmodel active"));
+}
+void ULSFirstPersonSwordViewModel::ReleaseNativePoseCopy()
+{
+    if(auto* Camera=NativeCamera.Get())
+    {
+        Camera->FirstPersonScale=NativeOldScale;
+        Camera->FirstPersonFieldOfView=NativeOldFov;
+    }
+    NativeCamera.Reset();bNativeActive=false;
+    if(auto* Copy=NativePoseMesh.Get())
+    {
+        Copy->SetVisibility(false);
+        if(GetAttachParent()==Copy)DetachFromComponent(FDetachmentTransformRules::KeepWorldTransform);
+        RemoveTickPrerequisiteComponent(Copy);
+        if(auto* Owner=GetOwner())Owner->RemoveInstanceComponent(Copy);
+        Copy->DestroyComponent();
+    }
+    NativePoseMesh=nullptr;
+}
+bool ULSFirstPersonSwordViewModel::UpdateNativePoseCopy(UCameraComponent* Camera,UStaticMeshComponent* Source,USkeletalMeshComponent* Mesh)
+{
+    const auto* S=GetDefault<ULSWeaponVisualSettings>();
+    if(!S->bUseFirstPersonPoseCopy)
+    {ReleaseNativePoseCopy();bNativeAttempted=false;return false;}
+    if(bNativeActive&&NativeCamera.Get()!=Camera)
+    {ReleaseNativePoseCopy();bNativeAttempted=false;}
+    if(!NativePoseMesh)
+    {
+        if(bNativeAttempted)return false;
+        bNativeAttempted=true;
+        USkeletalMesh* Asset=Mesh->GetSkeletalMeshAsset();
+        UClass* AnimClass=S->FirstPersonPoseCopyClass.LoadSynchronous();
+        const auto* Generated=Cast<UAnimBlueprintGeneratedClass>(AnimClass);
+        if(!Asset||!Generated||Generated->GetTargetSkeleton()!=Asset->GetSkeleton()||
+            !Mesh->DoesSocketExist(S->HandSocket))
+        {
+            UE_LOG(LogTemp,Warning,TEXT("LSArena: template FP pose-copy missing/incompatible; using sword-only fallback"));
+            return false;
+        }
+        AActor* Owner=GetOwner();if(!Owner)return false;
+        NativePoseMesh=NewObject<USkeletalMeshComponent>(Owner);
+        if(!NativePoseMesh)return false;
+        auto* Copy=NativePoseMesh.Get();
+        Owner->AddInstanceComponent(Copy);
+        Copy->SetupAttachment(Mesh);
+        Copy->SetRelativeTransform(FTransform::Identity);
+        Copy->SetMobility(EComponentMobility::Movable);
+        Copy->SetCollisionEnabled(ECollisionEnabled::NoCollision);
+        Copy->SetGenerateOverlapEvents(false);
+        Copy->SetCanEverAffectNavigation(false);
+        Copy->SetCastShadow(false);
+        Copy->SetOnlyOwnerSee(true);Copy->SetOwnerNoSee(false);
+        Copy->FirstPersonPrimitiveType=EFirstPersonPrimitiveType::FirstPerson;
+        Copy->SetVisibility(false);
+        Copy->SetSkeletalMeshAsset(Asset);
+        for(int32 Index=0;Index<Mesh->GetNumMaterials();++Index)Copy->SetMaterial(Index,Mesh->GetMaterial(Index));
+        Copy->VisibilityBasedAnimTickOption=EVisibilityBasedAnimTickOption::AlwaysTickPoseAndRefreshBones;
+        Copy->bEnableUpdateRateOptimizations=false;
+        // ABP_FP_Copy reads the attached source mesh's evaluated pose. The
+        // stock template Control Rig does the presentation warp, not gameplay.
+        Copy->SetAnimInstanceClass(AnimClass);
+        Copy->AddTickPrerequisiteComponent(Mesh);
+        Copy->RegisterComponent();
+        if(!Copy->IsRegistered()||!Copy->DoesSocketExist(S->HandSocket))
+        {ReleaseNativePoseCopy();return false;}
+        Copy->SetComponentTickEnabled(true);
+        AddTickPrerequisiteComponent(Copy);
+        if(Copy->GetBoneIndex(TEXT("head"))!=INDEX_NONE)Copy->HideBoneByName(TEXT("head"),PBO_None);
+        // Wait for its first normal animation evaluation before drawing it.
+        return false;
+    }
+    auto* Copy=NativePoseMesh.Get();
+    if(!IsValid(Copy)||!Copy->IsRegistered()||!Copy->GetAnimInstance()||
+        Copy->GetAttachParent()!=Mesh||Copy->GetSkeletalMeshAsset()!=Mesh->GetSkeletalMeshAsset()||
+        !Copy->DoesSocketExist(S->HandSocket))
+    {
+        UE_LOG(LogTemp,Warning,TEXT("LSArena: native FP copy-pose initialization lost; using sword-only fallback"));
+        ReleaseNativePoseCopy();return false;
+    }
+    if((GetAttachParent()!=Copy||GetAttachSocketName()!=S->HandSocket)&&
+        !AttachToComponent(Copy,FAttachmentTransformRules::KeepRelativeTransform,S->HandSocket))
+    {ReleaseNativePoseCopy();return false;}
+    // Same grip, orientation and size as the actual hand-bound weapon. This
+    // representation has no input, collision, damage or separate attack clock.
+    SetRelativeTransform(Source->GetRelativeTransform());
+    for(int32 Index=0;Index<Mesh->GetNumMaterials();++Index)
+        if(Copy->GetMaterial(Index)!=Mesh->GetMaterial(Index))Copy->SetMaterial(Index,Mesh->GetMaterial(Index));
+    const FLSOptions O=ULSOptionsLibrary::LoadOptions();
+    const FVector CameraShift=Camera->GetComponentQuat().RotateVector(
+        FVector(0.,(O.FirstPersonSwordRightCM-30.f)*.5,-(O.FirstPersonSwordDownCM-29.f)*.5));
+    const FVector LocalShift=Mesh->GetComponentTransform().InverseTransformVector(CameraShift);
+    const FVector AuthoredShift=S->FirstPersonCopyMeshOffset.ContainsNaN()?FVector::ZeroVector:
+        S->FirstPersonCopyMeshOffset.GetClampedToMaxSize(25.);
+    Copy->SetRelativeLocation(AuthoredShift+LocalShift);
+    if(!bNativeActive)
+    {
+        NativeCamera=Camera;NativeOldScale=Camera->FirstPersonScale;
+        NativeOldFov=Camera->FirstPersonFieldOfView;
+        bNativeActive=true;
+        UE_LOG(LogTemp,Log,TEXT("LSArena: template FP pose-copy active (%s, exact %s grip)"),
+            *Copy->GetAnimInstance()->GetClass()->GetName(),*S->HandSocket.ToString());
+    }
+    // Scale BOTH the pose mesh and its held weapon using UE first-person
+    // rendering. Larger depth scale avoids clipping real near-eye arm geometry.
+    Camera->FirstPersonScale=FMath::IsFinite(S->FirstPersonCopyDepthScale)?
+        FMath::Clamp(S->FirstPersonCopyDepthScale,.4f,1.f):.60f;
+    const double Ratio=.72/static_cast<double>(O.FirstPersonSwordSize);
+    const double Half=FMath::DegreesToRadians(static_cast<double>(NativeOldFov)*.5);
+    const double Adjusted=FMath::RadiansToDegrees(2.*FMath::Atan(FMath::Tan(Half)*Ratio));
+    Camera->FirstPersonFieldOfView=static_cast<float>(FMath::Clamp(Adjusted,60.,120.));
+    bHasDisplayedRotation=false;
+    SuppressWorldVisibility();Copy->SetVisibility(true);SetVisibility(true);
+    return true;
+}
 void ULSFirstPersonSwordViewModel::ShutdownPresentation()
 {
+    ReleaseNativePoseCopy();bNativeAttempted=false;
     RestoreWorldVisibility();SetVisibility(false);
     if(auto* Mesh=PoseMesh.Get();Mesh&&bPoseTickOwned)
     {
@@ -80,13 +205,13 @@ void ULSFirstPersonSwordViewModel::TickComponent(float DeltaTime,ELevelTick Tick
     Super::TickComponent(DeltaTime,TickType,ThisTickFunction);
     auto* Sword=SourceSword.Get();auto* Mesh=PoseMesh.Get();auto* Owner=GetOwner();
     if(!Sword||!Mesh||!Owner||!Sword->IsVisible()||!Sword->GetStaticMesh())
-    {RestoreWorldVisibility();SetVisibility(false);return;}
+    {ReleaseNativePoseCopy();bNativeAttempted=false;RestoreWorldVisibility();SetVisibility(false);return;}
     const auto* S=GetDefault<ULSWeaponVisualSettings>();
     // Read the evaluated socket, not a second combat clock. Actor-relative
     // transform excludes root motion/turning so viewmodel cannot alter aim.
     const FTransform Local=(Sword->GetRelativeTransform()*Mesh->GetSocketTransform(S->HandSocket,RTS_World))
         .GetRelativeTransform(Owner->GetActorTransform());
-    if(Local.ContainsNaN()){RestoreWorldVisibility();SetVisibility(false);return;}
+    if(Local.ContainsNaN()){ReleaseNativePoseCopy();bNativeAttempted=false;RestoreWorldVisibility();SetVisibility(false);return;}
     if(!bHasReference)
     {ReferencePosition=Local.GetLocation();ReferenceRotation=Local.GetRotation();bHasReference=true;}
     if(!bCombatMotionActive)
@@ -100,16 +225,18 @@ void ULSFirstPersonSwordViewModel::TickComponent(float DeltaTime,ELevelTick Tick
     UCameraComponent* Camera=FindPresentationCamera();
     if(!Camera)
     {
+        ReleaseNativePoseCopy();bNativeAttempted=false;
         RestoreWorldVisibility();SetVisibility(false);bHasDisplayedRotation=false;
         if(GetAttachParent()!=Owner->GetRootComponent()&&Owner->GetRootComponent())
             AttachToComponent(Owner->GetRootComponent(),FAttachmentTransformRules::KeepRelativeTransform);
         return;
     }
-    if(GetAttachParent()!=Camera&&!AttachToComponent(Camera,FAttachmentTransformRules::KeepRelativeTransform))
-    {RestoreWorldVisibility();SetVisibility(false);return;}
     if(GetStaticMesh()!=Sword->GetStaticMesh())SetStaticMesh(Sword->GetStaticMesh());
     for(int32 Index=0;Index<Sword->GetNumMaterials();++Index)
         if(GetMaterial(Index)!=Sword->GetMaterial(Index))SetMaterial(Index,Sword->GetMaterial(Index));
+    if(UpdateNativePoseCopy(Camera,Sword,Mesh))return;
+    if(GetAttachParent()!=Camera&&!AttachToComponent(Camera,FAttachmentTransformRules::KeepRelativeTransform))
+    {RestoreWorldVisibility();SetVisibility(false);return;}
     const FLSOptions Options=ULSOptionsLibrary::LoadOptions();
     const float Weight=Options.FirstPersonSwordMotion;
     const float Size=Options.FirstPersonSwordSize;
@@ -143,12 +270,5 @@ void ULSFirstPersonSwordViewModel::TickComponent(float DeltaTime,ELevelTick Tick
     }
     SetRelativeLocationAndRotation(Grip,DisplayedRotation);
     SetRelativeScale3D(FVector(Size));
-    if(!bSuppressWorld)
-    {
-        bOldSwordOwnerNoSee=Sword->bOwnerNoSee;Sword->SetOwnerNoSee(true);
-        if(auto* Trail=SourceTrail.Get()){bOldTrailOwnerNoSee=Trail->bOwnerNoSee;Trail->SetOwnerNoSee(true);}
-        bSuppressWorld=true;
-        UE_LOG(LogTemp,Log,TEXT("LSArena: owner-only first-person sword viewmodel active"));
-    }
-    SetVisibility(true);
+    SuppressWorldVisibility();SetVisibility(true);
 }

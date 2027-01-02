@@ -33,6 +33,7 @@ private:
     UPROPERTY(Transient) TObjectPtr<USpinBox> FOVNumber;
     UPROPERTY(Transient) TObjectPtr<UCheckBox> Invert;
     UPROPERTY(Transient) TObjectPtr<UComboBoxString> Graphics;
+    UPROPERTY(Transient) TObjectPtr<UComboBoxString> ChargeControls;
     UPROPERTY(Transient) TObjectPtr<USpinBox> ImpactIntensity;
     UPROPERTY(Transient) TObjectPtr<USpinBox> ImpactDuration;
     UPROPERTY(Transient) TObjectPtr<UCheckBox> ImpactSurfaces;
@@ -61,6 +62,7 @@ private:
     UFUNCTION() void SwordImpactVolumeChanged(float V);
     UFUNCTION() void SwordChargeVolumeChanged(float V);
     UFUNCTION() void GraphicsChanged(FString Item,ESelectInfo::Type SelectionType);
+    UFUNCTION() void ChargeControlsChanged(FString Item,ESelectInfo::Type SelectionType);
     UFUNCTION() void ApplyOptions();
     UFUNCTION() void ResetOptions();
     UFUNCTION() void CloseOptions();

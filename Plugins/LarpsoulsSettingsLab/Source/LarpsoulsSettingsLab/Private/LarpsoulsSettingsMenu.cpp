@@ -19,6 +19,15 @@ namespace {
 const FLinearColor Text(0.84f,0.88f,0.84f,1.f);
 const FLinearColor Accent(0.53f,0.76f,0.38f,1.f);
 const FLinearColor Muted(0.45f,0.54f,0.48f,1.f);
+const TCHAR* ChargeName(ELSChargeInputMode Mode)
+{
+    switch(Mode)
+    {
+        case ELSChargeInputMode::HoldLMB:return TEXT("Hold LMB (default)");
+        case ELSChargeInputMode::LegacyChord:return TEXT("Legacy RMB + LMB");
+        default:return TEXT("Hold E (instant LMB)");
+    }
+}
 UTextBlock* Label(UWidgetTree* Tree,const FString& Value,int32 Size,const FLinearColor& Color)
 {
     auto* W=Tree->ConstructWidget<UTextBlock>();
@@ -74,6 +83,13 @@ TSharedRef<SWidget> ULSSettingsMenu::RebuildWidget()
         Add(Box,Label(WidgetTree,TEXT("DISPLAY"),13,Muted));
         Graphics=WidgetTree->ConstructWidget<UComboBoxString>();Graphics->AddOption(TEXT("Laptop"));Graphics->AddOption(TEXT("Cinematic"));
         AddRow(WidgetTree,Box,TEXT("Requested graphics profile"),Graphics);
+        Add(Box,Label(WidgetTree,TEXT("COMBAT CONTROLS"),13,Muted));
+        ChargeControls=WidgetTree->ConstructWidget<UComboBoxString>();
+        ChargeControls->AddOption(ChargeName(ELSChargeInputMode::DedicatedKey));
+        ChargeControls->AddOption(ChargeName(ELSChargeInputMode::HoldLMB));
+        ChargeControls->AddOption(ChargeName(ELSChargeInputMode::LegacyChord));
+        AddRow(WidgetTree,Box,TEXT("Sword skill input"),ChargeControls);
+        Add(Box,Label(WidgetTree,TEXT("E: instant LMB attack, hold E to charge. LMB mode: tap to attack, hold to charge. Release to cast at 350ms or more; RMB parry preview only. Applies after closing Settings and releasing keys."),13,Muted));
         Add(Box,Label(WidgetTree,TEXT("EXPERIMENTAL / COMBAT FEEDBACK"),13,Muted));
         ImpactIntensity=Number(WidgetTree,0.f,2.f,.05f);
         ImpactDuration=Number(WidgetTree,60.f,250.f,10.f);
@@ -95,7 +111,7 @@ TSharedRef<SWidget> ULSSettingsMenu::RebuildWidget()
         AddRow(WidgetTree,Box,TEXT("Sword swing volume"),SwordSwingVolume);
         AddRow(WidgetTree,Box,TEXT("Impact sound volume"),SwordImpactVolume);
         AddRow(WidgetTree,Box,TEXT("Charge & release volume"),SwordChargeVolume);
-        Status=Label(WidgetTree,TEXT("Mouse, combat feedback, audio and first-person sword settings apply immediately. Graphics remains draft."),13,Muted);Add(Box,Status);
+        Status=Label(WidgetTree,TEXT("Mouse, combat feedback, audio and first-person sword settings apply immediately. Charge controls require fresh press after closing. Graphics remains draft."),13,Muted);Add(Box,Status);
         auto* Actions=WidgetTree->ConstructWidget<UHorizontalBox>();
         auto* ResetButton=WidgetTree->ConstructWidget<UButton>();ResetButton->AddChild(Label(WidgetTree,TEXT("RESET DRAFT"),14,Text));Actions->AddChildToHorizontalBox(ResetButton)->SetSize(FSlateChildSize(ESlateSizeRule::Fill));
         auto* ApplyButton=WidgetTree->ConstructWidget<UButton>();ApplyButton->SetBackgroundColor(FLinearColor(.20f,.34f,.16f));ApplyButton->AddChild(Label(WidgetTree,TEXT("APPLY"),14,Text));Actions->AddChildToHorizontalBox(ApplyButton)->SetSize(FSlateChildSize(ESlateSizeRule::Fill));Add(Box,Actions);
@@ -117,6 +133,7 @@ TSharedRef<SWidget> ULSSettingsMenu::RebuildWidget()
         SwordImpactVolume->OnValueChanged.AddDynamic(this,&ULSSettingsMenu::SwordImpactVolumeChanged);
         SwordChargeVolume->OnValueChanged.AddDynamic(this,&ULSSettingsMenu::SwordChargeVolumeChanged);
         Graphics->OnSelectionChanged.AddDynamic(this,&ULSSettingsMenu::GraphicsChanged);
+        ChargeControls->OnSelectionChanged.AddDynamic(this,&ULSSettingsMenu::ChargeControlsChanged);
         ResetButton->OnClicked.AddDynamic(this,&ULSSettingsMenu::ResetOptions);
         ApplyButton->OnClicked.AddDynamic(this,&ULSSettingsMenu::ApplyOptions);
     }
@@ -128,7 +145,7 @@ void ULSSettingsMenu::NativeConstruct()
 }
 void ULSSettingsMenu::Refresh()
 {
-    if(!SensSlider||!SensNumber||!RefDPI||!GameDPI||!Invert||!FOVNumber||!Graphics||!ImpactIntensity||!ImpactDuration||!ImpactSurfaces||!FPPSwordSize||!FPPSwordMotion||!FPPSwordRight||!FPPSwordDown||!SwordSwingVolume||!SwordImpactVolume||!SwordChargeVolume)return;
+    if(!SensSlider||!SensNumber||!RefDPI||!GameDPI||!Invert||!FOVNumber||!Graphics||!ImpactIntensity||!ImpactDuration||!ImpactSurfaces||!FPPSwordSize||!FPPSwordMotion||!FPPSwordRight||!FPPSwordDown||!SwordSwingVolume||!SwordImpactVolume||!SwordChargeVolume||!ChargeControls)return;
     bRefreshing=true;
     SensSlider->SetValue(FMath::Min(10.f,Draft.CS2Sensitivity));SensNumber->SetValue(Draft.CS2Sensitivity);
     RefDPI->SetValue(Draft.ReferenceDPI);GameDPI->SetValue(Draft.ActualDPI);
@@ -138,6 +155,7 @@ void ULSSettingsMenu::Refresh()
     FPPSwordRight->SetValue(Draft.FirstPersonSwordRightCM);FPPSwordDown->SetValue(Draft.FirstPersonSwordDownCM);
     SwordSwingVolume->SetValue(Draft.SwordSwingVolume);SwordImpactVolume->SetValue(Draft.SwordImpactVolume);SwordChargeVolume->SetValue(Draft.SwordChargeVolume);
     Graphics->SetSelectedOption(Draft.GraphicsProfile==ELSGraphicsProfile::Laptop?TEXT("Laptop"):TEXT("Cinematic"));
+    ChargeControls->SetSelectedOption(ChargeName(Draft.ChargeInputMode));
     bRefreshing=false;RefreshMatch();
 }
 void ULSSettingsMenu::RefreshMatch()
@@ -162,8 +180,15 @@ void ULSSettingsMenu::SwordSwingVolumeChanged(float V){if(!bRefreshing&&FMath::I
 void ULSSettingsMenu::SwordImpactVolumeChanged(float V){if(!bRefreshing&&FMath::IsFinite(V))Draft.SwordImpactVolume=FMath::Clamp(V,0.f,1.5f);}
 void ULSSettingsMenu::SwordChargeVolumeChanged(float V){if(!bRefreshing&&FMath::IsFinite(V))Draft.SwordChargeVolume=FMath::Clamp(V,0.f,1.5f);}
 void ULSSettingsMenu::GraphicsChanged(FString Item,ESelectInfo::Type SelectionType){(void)SelectionType;if(!bRefreshing)Draft.GraphicsProfile=Item==TEXT("Cinematic")?ELSGraphicsProfile::Cinematic:ELSGraphicsProfile::Laptop;}
+void ULSSettingsMenu::ChargeControlsChanged(FString Item,ESelectInfo::Type SelectionType)
+{
+    (void)SelectionType;if(bRefreshing)return;
+    if(Item==ChargeName(ELSChargeInputMode::HoldLMB))Draft.ChargeInputMode=ELSChargeInputMode::HoldLMB;
+    else if(Item==ChargeName(ELSChargeInputMode::LegacyChord))Draft.ChargeInputMode=ELSChargeInputMode::LegacyChord;
+    else if(Item==ChargeName(ELSChargeInputMode::DedicatedKey))Draft.ChargeInputMode=ELSChargeInputMode::DedicatedKey;
+}
 void ULSSettingsMenu::ResetOptions(){Draft=FLSOptions{};Refresh();if(Status)Status->SetText(FText::FromString(TEXT("Defaults loaded into draft. Apply to save.")));}
-void ULSSettingsMenu::ApplyOptions(){const bool OK=ULSOptionsLibrary::SaveOptions(Draft);if(Status)Status->SetText(FText::FromString(OK?TEXT("Mouse, combat feedback, audio and first-person sword settings saved. Graphics remains draft."):TEXT("Invalid settings; nothing saved.")));}
+void ULSSettingsMenu::ApplyOptions(){const bool OK=ULSOptionsLibrary::SaveOptions(Draft);if(Status)Status->SetText(FText::FromString(OK?TEXT("Settings saved. Charge controls apply on return to game after releasing keys. Graphics remains draft."):TEXT("Invalid settings; nothing saved.")));}
 
 FReply ULSSettingsMenu::NativeOnPreviewKeyDown(const FGeometry& InGeometry,const FKeyEvent& InKeyEvent)
 {

@@ -118,7 +118,7 @@ void Hint(const FString& Text,FColor Color=FColor::Silver)
     if(GEngine)GEngine->AddOnScreenDebugMessage(0x4C530001,1.5f,Color,Text);
     UE_LOG(LogTemp,Log,TEXT("LSArena: %s"),*Text);
 }
-struct FMouseEdge { bool bLeft,bDown; };
+struct FMouseEdge { ELSChargeButton Button; bool bDown; };
 struct FTrailSample { FVector Base,Tip; float Age; bool bSkill; };
 
 // Diagnostics are per swing and observational only. Snapshot the mode when
@@ -252,6 +252,8 @@ struct FLSArenaRuntime
     LockTracker Lock;
     TWeakObjectPtr<ACharacter> Target;
     TArray<FMouseEdge> Mouse;
+    ELSChargeInputMode ChargeMode=ELSChargeInputMode::HoldLMB;
+    bool bChargeRearm=true,bChargeCancelPending=false;
     float BaseSpeed=0.f,OurSpeed=0.f,SpendSeconds=0.f;
     double LockRemainder=0.0;
     bool bSprintActive=false,bInputsBlocked=false,bNormalHeld=false;
@@ -301,6 +303,7 @@ bool ULSArenaBridge::Attach(APlayerController* PC,ACharacter* C)
     Controller=PC;Pawn=C;Input=EIC;LocalInput=Sub;
     State.Reset(new FLSArenaRuntime());
     State->BaseSpeed=C->GetCharacterMovement()->MaxWalkSpeed;
+    State->ChargeMode=ULSOptionsLibrary::LoadOptions().ChargeInputMode;
     Technique=NewObject<ULarpsoulsTechniqueComponent>(C);
     C->AddInstanceComponent(Technique);
     Technique->RegisterComponent();
@@ -312,7 +315,7 @@ bool ULSArenaBridge::Attach(APlayerController* PC,ACharacter* C)
     Technique->OnSkillAccepted.AddDynamic(this,&ULSArenaBridge::SkillAccepted);
     Technique->OnTechniqueBoundary.AddDynamic(this,&ULSArenaBridge::TechniqueBoundary);
     Context=NewObject<UInputMappingContext>(this);
-    auto Bind=[&](FKey K,void(ULSArenaBridge::*Down)(),void(ULSArenaBridge::*Up)())
+    auto Bind=[&](FKey K,void(ULSArenaBridge::*Down)(),void(ULSArenaBridge::*Up)(),void(ULSArenaBridge::*Cancel)()=nullptr)
     {
         UInputAction* A=NewObject<UInputAction>(Context);
         A->ValueType=EInputActionValueType::Boolean;
@@ -322,11 +325,16 @@ bool ULSArenaBridge::Attach(APlayerController* PC,ACharacter* C)
         if(Up)
         {
             BindingHandles.Add(EIC->BindAction(A,ETriggerEvent::Completed,this,Up).GetHandle());
-            BindingHandles.Add(EIC->BindAction(A,ETriggerEvent::Canceled,this,Up).GetHandle());
+            // A canceled action is NOT physical release. Never cast a skill
+            // when focus, a menu or mapping rebuild cancels the action.
+            BindingHandles.Add(EIC->BindAction(A,ETriggerEvent::Canceled,this,Cancel?Cancel:Up).GetHandle());
         }
+        return A;
     };
-    Bind(EKeys::LeftMouseButton,&ULSArenaBridge::MouseLeftDown,&ULSArenaBridge::MouseLeftUp);
-    Bind(EKeys::RightMouseButton,&ULSArenaBridge::MouseRightDown,&ULSArenaBridge::MouseRightUp);
+    Bind(EKeys::LeftMouseButton,&ULSArenaBridge::MouseLeftDown,&ULSArenaBridge::MouseLeftUp,&ULSArenaBridge::CancelChargeGesture);
+    Bind(EKeys::RightMouseButton,&ULSArenaBridge::MouseRightDown,&ULSArenaBridge::MouseRightUp,&ULSArenaBridge::CancelChargeGesture);
+    SkillKeyAction=Bind(EKeys::E,&ULSArenaBridge::SkillKeyDown,&ULSArenaBridge::SkillKeyUp,&ULSArenaBridge::CancelSkillKeyGesture);
+    SkillKeyAction->bConsumeInput=State->ChargeMode==ELSChargeInputMode::DedicatedKey;
     Bind(EKeys::LeftShift,&ULSArenaBridge::EvadeDown,&ULSArenaBridge::EvadeUp);
     Bind(EKeys::LeftControl,&ULSArenaBridge::SprintDown,&ULSArenaBridge::SprintUp);
     Bind(EKeys::Q,&ULSArenaBridge::LockDown,nullptr);
@@ -343,7 +351,7 @@ bool ULSArenaBridge::Attach(APlayerController* PC,ACharacter* C)
         else {Mesh->SetAnimInstanceClass(State->PreviousAnimClass.Get());State->PreviousAnimClass.Reset();UE_LOG(LogTemp,Warning,TEXT("LSArena: v5 cutover failed; retaining v4"));}
     }
     PostActorTickHandle=FWorldDelegates::OnWorldPostActorTick.AddUObject(this,&ULSArenaBridge::SampleSlashAfterActors);
-    Hint(TEXT("Combat Lab: Ctrl sprint | Shift evade | Q lock | hold RMB + LMB"));
+    Hint(TEXT("Combat Lab: Ctrl sprint | Shift evade | Q lock | sword skill controls in Settings"));
     return true;
 }
 bool ULSArenaBridge::AliveAndControlled() const
@@ -370,10 +378,14 @@ FVector2D ULSArenaBridge::MovementAxes() const
     const FRotator R(0,PC->GetControlRotation().Yaw,0);
     return {FVector::DotProduct(V,R.RotateVector(FVector::RightVector)),FVector::DotProduct(V,R.Vector())};
 }
-void ULSArenaBridge::MouseLeftDown(){if(State)State->Mouse.Add({true,true});}
-void ULSArenaBridge::MouseLeftUp(){if(State)State->Mouse.Add({true,false});}
-void ULSArenaBridge::MouseRightDown(){if(State)State->Mouse.Add({false,true});}
-void ULSArenaBridge::MouseRightUp(){if(State)State->Mouse.Add({false,false});}
+void ULSArenaBridge::MouseLeftDown(){if(State)State->Mouse.Add({ELSChargeButton::Left,true});}
+void ULSArenaBridge::MouseLeftUp(){if(State)State->Mouse.Add({ELSChargeButton::Left,false});}
+void ULSArenaBridge::MouseRightDown(){if(State)State->Mouse.Add({ELSChargeButton::Right,true});}
+void ULSArenaBridge::MouseRightUp(){if(State)State->Mouse.Add({ELSChargeButton::Right,false});}
+void ULSArenaBridge::SkillKeyDown(){if(State&&State->ChargeMode==ELSChargeInputMode::DedicatedKey)State->Mouse.Add({ELSChargeButton::SkillKey,true});}
+void ULSArenaBridge::SkillKeyUp(){if(State&&State->ChargeMode==ELSChargeInputMode::DedicatedKey)State->Mouse.Add({ELSChargeButton::SkillKey,false});}
+void ULSArenaBridge::CancelChargeGesture(){if(State){State->bChargeCancelPending=true;State->Mouse.Reset();}}
+void ULSArenaBridge::CancelSkillKeyGesture(){if(State&&State->ChargeMode==ELSChargeInputMode::DedicatedKey)CancelChargeGesture();}
 void ULSArenaBridge::EvadeDown(){if(Technique&&Technique->FeedEvadeEdge(true,MovementAxes(),CanMobility()))Hint(FString::Printf(TEXT("Evade | stamina %.0f"),Technique->GetStaminaPoints()),FColor::Cyan);}
 void ULSArenaBridge::EvadeUp(){if(Technique)Technique->FeedEvadeEdge(false,FVector2D::ZeroVector,false);}
 void ULSArenaBridge::SprintDown(){if(State&&AliveAndControlled())State->Sprint.ctrl_edge(true);}
@@ -462,7 +474,7 @@ void ULSArenaBridge::ClearInputs()
 {
     if(!State)return;
     if(Technique)Technique->ResetAfterInputFlush();
-    State->Mouse.Reset();State->Sprint.reset_after_input_flush();StopChargeSFX();
+    State->Mouse.Reset();State->bChargeRearm=true;State->bChargeCancelPending=false;State->Sprint.reset_after_input_flush();StopChargeSFX();
     if(auto* Impact=ImpactModifier(Controller.Get(),false))Impact->ResetPulse();
     State->bCharging=false;State->BladeDiag.StopReason=TEXT("input_flush");StopSlash();StopGuard();State->TrailSamples.Reset();UpdateTrail(0.f);UpdateSword(0.f);
     State->Lock.clear();State->Target.Reset();
@@ -481,20 +493,63 @@ void ULSArenaBridge::Tick(float DeltaTime)
     if(Block)
     {
         if(!State->bInputsBlocked){State->bInputsBlocked=true;ClearInputs();}
+        else {State->Mouse.Reset();State->bChargeCancelPending=false;}
         return;
     }
+    const bool Resumed=State->bInputsBlocked;
     State->bInputsBlocked=false;
     if(Technique)
     {
-        // If both pressed in one frame, route right first (stable for all other edges).
-        auto& Q=State->Mouse;
-        for(int i=0;i+1<Q.Num();++i)if(Q[i].bLeft&&Q[i].bDown&&!Q[i+1].bLeft&&Q[i+1].bDown)Q.Swap(i,i+1);
-        for(const auto& E:Q)
+        // Apply saved controls only back in game. Rebuild boolean mappings
+        // with held-key suppression, then drop all old/UI edges and wait
+        // for the three action keys to be neutral before accepting presses.
+        const auto Mode=ULSOptionsLibrary::LoadOptions().ChargeInputMode;
+        const bool Changed=Mode!=State->ChargeMode&&Technique->SetChargeInputMode(Mode);
+        if(Changed)
         {
-            Technique->FeedMouseEdge(E.bLeft,E.bDown);
-            if(E.bLeft&&!E.bDown&&State->bNormalHeld){Call(C,TEXT("touchcomboattackend"));State->bNormalHeld=false;}
+            State->ChargeMode=Mode;
+            if(SkillKeyAction)SkillKeyAction->bConsumeInput=Mode==ELSChargeInputMode::DedicatedKey;
         }
-        Q.Reset();
+        if(Changed||Resumed)
+        {
+            State->bChargeRearm=true;State->Mouse.Reset();Technique->ResetChargeInputAfterFlush();
+            if(auto* Sub=LocalInput.Get())
+            {
+                FModifyContextOptions Opt;Opt.bIgnoreAllPressedKeysUntilRelease=true;Opt.bForceImmediately=true;
+                Sub->RequestRebuildControlMappings(Opt,EInputMappingRebuildType::Rebuild);
+            }
+            State->bChargeCancelPending=false;
+        }
+        if(State->bChargeCancelPending)
+        {
+            Technique->ResetChargeInputAfterFlush();State->bChargeCancelPending=false;State->bChargeRearm=true;
+        }
+        auto& Q=State->Mouse;
+        if(State->bChargeRearm)
+        {
+            Q.Reset();
+            if(!PC->IsInputKeyDown(EKeys::LeftMouseButton)&&!PC->IsInputKeyDown(EKeys::RightMouseButton)&&
+               !PC->IsInputKeyDown(EKeys::E))
+            {
+                Technique->ResetChargeInputAfterFlush();State->bChargeRearm=false;
+            }
+        }
+        else
+        {
+            // Only legacy chords reorder identical-frame right-first presses.
+            // Dedicated and hold modes use the player's actual edge order.
+            if(State->ChargeMode==ELSChargeInputMode::LegacyChord)
+                for(int i=0;i+1<Q.Num();++i)
+                    if(Q[i].Button==ELSChargeButton::Left&&Q[i].bDown&&Q[i+1].Button==ELSChargeButton::Right&&Q[i+1].bDown)Q.Swap(i,i+1);
+            Technique->AdvanceChargeInput(CanMobility());
+            for(const auto& E:Q)
+            {
+                Technique->FeedChargeButton(E.Button,E.bDown,CanMobility());
+                if(E.Button==ELSChargeButton::Left&&!E.bDown&&State->bNormalHeld)
+                {Call(C,TEXT("touchcomboattackend"));State->bNormalHeld=false;}
+            }
+            Q.Reset();
+        }
     }
     UpdateSprint(DeltaTime);UpdateLock(DeltaTime);UpdateGuard();UpdateSword(DeltaTime);
     if(State->bSwordV5)
@@ -509,7 +564,7 @@ void ULSArenaBridge::Detach()
         Pawn->GetMesh()->SetAnimInstanceClass(State->PreviousAnimClass.Get());
     if(LocalInput.IsValid()&&Context)LocalInput->RemoveMappingContext(Context);
     if(Input.IsValid())for(uint32 ID:BindingHandles)Input->RemoveBindingByHandle(ID);
-    BindingHandles.Reset();Context=nullptr;StopChargeSFX();CombatSounds.Reset();
+    BindingHandles.Reset();Context=nullptr;SkillKeyAction=nullptr;StopChargeSFX();CombatSounds.Reset();
     if(ViewSword){ViewSword->ShutdownPresentation();ViewSword->DestroyComponent();ViewSword=nullptr;}
     if(Trail){Trail->DestroyComponent();Trail=nullptr;}if(ChargeLight){ChargeLight->DestroyComponent();ChargeLight=nullptr;}
     if(Sword){Sword->DestroyComponent();Sword=nullptr;}Blade=nullptr;BaseBlade=nullptr;BladeIndex=INDEX_NONE;

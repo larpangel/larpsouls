@@ -1,4 +1,5 @@
 #include "LarpsoulsTechniqueComponent.h"
+#include "LarpsoulsOptions.h"
 #include "Animation/AnimMontage.h"
 #include "GameFramework/Actor.h"
 #include "GameFramework/Character.h"
@@ -14,11 +15,22 @@
 IMPLEMENT_MODULE(FDefaultModuleImpl,LarpsoulsCombatLab)
 
 using namespace larpsouls::combat;
+namespace {
+ChargeMode ToModelMode(ELSChargeInputMode Mode)
+{
+    switch(Mode)
+    {
+        case ELSChargeInputMode::DedicatedKey:return ChargeMode::DedicatedKey;
+        case ELSChargeInputMode::LegacyChord:return ChargeMode::LegacyChord;
+        default:return ChargeMode::HoldLeft;
+    }
+}
+}
 
 struct FLSTechniqueRuntime
 {
-    FLSTechniqueRuntime(Technique InTechnique,Rules InRules,ChargeRules InCharge,EvadeRules InEvade)
-        : Spec(InTechnique), Clock(InRules), Input(InCharge), EvadeSpec(InEvade) {}
+    FLSTechniqueRuntime(Technique InTechnique,Rules InRules,ChargeRules InCharge,ChargeMode Mode,EvadeRules InEvade)
+        : Spec(InTechnique), Clock(InRules), Input(InCharge,Mode), EvadeSpec(InEvade) {}
     Technique Spec;
     Timeline Clock;
     ChargeInput Input;
@@ -43,12 +55,13 @@ bool ULarpsoulsTechniqueComponent::EnableExperiment()
     Technique Spec{Tuning.WindupMS,Tuning.ActiveMS,Tuning.RecoveryMS,
         stamina_points(Tuning.CostPoints),Tuning.BufferWindowMS};
     Rules Pool{stamina_points(Tuning.CapacityPoints),Tuning.RegenPointsPerSecond,Tuning.RegenDelayMS};
-    ChargeRules Charge{Tuning.MinimumChargeMS,Tuning.FullChargeMS,Tuning.ParryTapMaximumMS,Tuning.bReleaseLeftOnly};
+    ChargeRules Charge{Tuning.MinimumChargeMS,Tuning.FullChargeMS,Tuning.ParryTapMaximumMS,Tuning.bReleaseLeftOnly,Tuning.HoldChargeThresholdMS};
+    const ChargeMode Mode=ToModelMode(ULSOptionsLibrary::LoadOptions().ChargeInputMode);
     EvadeRules Evade{Tuning.EvadeDistanceCM,Tuning.EvadeDurationMS,Tuning.EvadeRecoveryMS,
         stamina_points(Tuning.EvadeCostPoints)};
-    if(!valid(Spec)||!valid(Pool)||!valid(Charge)||!valid(Evade)||Spec.cost>Pool.capacity||
+    if(!valid(Spec)||!valid(Pool)||!valid(Mode,Charge)||!valid(Evade)||Spec.cost>Pool.capacity||
        Evade.cost>Pool.capacity||Evade.duration_ms<50||Evade.distance_cm<1)return false;
-    Runtime.Reset(new FLSTechniqueRuntime(Spec,Pool,Charge,Evade));
+    Runtime.Reset(new FLSTechniqueRuntime(Spec,Pool,Charge,Mode,Evade));
     SetComponentTickEnabled(true);
     return true;
 }
@@ -97,12 +110,48 @@ void ULarpsoulsTechniqueComponent::TickComponent(float DeltaTime,ELevelTick Tick
 }
 void ULarpsoulsTechniqueComponent::FeedMouseEdge(bool bLeft,bool bPressed)
 {
+    FeedChargeButton(bLeft?ELSChargeButton::Left:ELSChargeButton::Right,bPressed,true);
+}
+void ULarpsoulsTechniqueComponent::FeedSkillKeyEdge(bool bPressed)
+{
+    FeedChargeButton(ELSChargeButton::SkillKey,bPressed,true);
+}
+void ULarpsoulsTechniqueComponent::FeedChargeButton(ELSChargeButton Button,bool bPressed,bool bCanAct)
+{
     if(!Runtime)return;
     const auto Now=Runtime->Clock.now();
-    const auto Intent=Runtime->Input.edge(bLeft?MouseButton::Left:MouseButton::Right,bPressed,Now);
-    if(Runtime->Evade.busy(Now)){Runtime->Input.cancel(Now);return;}
-    if(!Intent)return;
-    switch(Intent->kind)
+    const auto B=Button==ELSChargeButton::Left?MouseButton::Left:
+        Button==ELSChargeButton::Right?MouseButton::Right:MouseButton::SkillKey;
+    const bool Eligible=bCanAct&&!Runtime->Evade.busy(Now)&&Runtime->Clock.phase()==Phase::Ready;
+    if(const auto Action=Runtime->Input.edge(B,bPressed,Now,Eligible))HandleChargeIntent(*Action);
+}
+void ULarpsoulsTechniqueComponent::AdvanceChargeInput(bool bCanAct)
+{
+    if(!Runtime)return;
+    const auto Now=Runtime->Clock.now();
+    const bool Eligible=bCanAct&&!Runtime->Evade.busy(Now)&&Runtime->Clock.phase()==Phase::Ready;
+    if(const auto Action=Runtime->Input.advance(Now,Eligible))HandleChargeIntent(*Action);
+}
+bool ULarpsoulsTechniqueComponent::SetChargeInputMode(ELSChargeInputMode Mode)
+{
+    if(!Runtime)return false;
+    const auto Model=ToModelMode(Mode);
+    const auto Action=Runtime->Input.set_mode(Model,Runtime->Clock.now());
+    if(Runtime->Input.mode()!=Model)return false;
+    if(Action)HandleChargeIntent(*Action);
+    return true;
+}
+void ULarpsoulsTechniqueComponent::ResetChargeInputAfterFlush()
+{
+    if(!Runtime)return;
+    const auto Action=Runtime->Input.cancel(Runtime->Clock.now());
+    Runtime->Input.reset_after_flush();
+    if(Action)HandleChargeIntent(*Action);
+}
+void ULarpsoulsTechniqueComponent::HandleChargeIntent(const Intent& Action)
+{
+    if(!Runtime)return;
+    switch(Action.kind)
     {
         case MouseIntent::NormalAttack:
             if(Runtime->Clock.phase()==Phase::Ready)OnNormalAttackRequested.Broadcast();
@@ -111,21 +160,21 @@ void ULarpsoulsTechniqueComponent::FeedMouseEdge(bool bLeft,bool bPressed)
             if(Runtime->Clock.phase()==Phase::Ready)OnParryRequested.Broadcast();
             break;
         case MouseIntent::ChargeStarted:
-            if(Runtime->Clock.phase()!=Phase::Ready){Runtime->Input.cancel(Now);OnChargeCancelled.Broadcast();}
+            if(Runtime->Clock.phase()!=Phase::Ready){Runtime->Input.cancel(Runtime->Clock.now());OnChargeCancelled.Broadcast();}
             else OnChargeStarted.Broadcast();
             break;
         case MouseIntent::SkillReleased:
-            // Cost is paid by Timeline only when the real technique starts.
+            // The existing timeline remains the only stamina/action authority.
             if(Runtime->Clock.phase()==Phase::Ready&&
                Runtime->Clock.request(Runtime->Spec)==RequestResult::Started)
             {
-                const float Fraction=Intent->charge_permille/1000.f;
-                OnSkillAccepted.Broadcast(Fraction); // visual strength only; not a damage formula
+                const float Fraction=Action.charge_permille/1000.f;
+                OnSkillAccepted.Broadcast(Fraction);
                 DrainBoundaries();
             }
             else OnChargeCancelled.Broadcast();
             break;
-        case MouseIntent::ChargeCancelled: OnChargeCancelled.Broadcast();break;
+        case MouseIntent::ChargeCancelled:OnChargeCancelled.Broadcast();break;
     }
 }
 // Reconciled from the directional dodge contribution. Root motion is applied

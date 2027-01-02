@@ -9,6 +9,7 @@ class APlayerController;
 class UEnhancedInputComponent;
 class UEnhancedInputLocalPlayerSubsystem;
 class UInputMappingContext;
+class UInputAction;
 class ULarpsoulsTechniqueComponent;
 class UStaticMeshComponent;
 class ULSFirstPersonSwordViewModel;
@@ -42,6 +43,7 @@ private:
     bool CanMobility() const;
     FVector2D MovementAxes() const;
     void MouseLeftDown(); void MouseLeftUp(); void MouseRightDown(); void MouseRightUp();
+    void SkillKeyDown(); void SkillKeyUp(); void CancelChargeGesture(); void CancelSkillKeyGesture();
     void EvadeDown(); void EvadeUp(); void SprintDown(); void SprintUp(); void LockDown();
     void ClearInputs();
     void UpdateSprint(float DeltaTime);
@@ -72,6 +74,7 @@ private:
     TWeakObjectPtr<UEnhancedInputComponent> Input;
     TWeakObjectPtr<UEnhancedInputLocalPlayerSubsystem> LocalInput;
     UPROPERTY(Transient) TObjectPtr<UInputMappingContext> Context;
+    UPROPERTY(Transient) TObjectPtr<UInputAction> SkillKeyAction;
     UPROPERTY(Transient) TObjectPtr<ULarpsoulsTechniqueComponent> Technique;
     UPROPERTY(Transient) TObjectPtr<UStaticMeshComponent> Sword;
     UPROPERTY(Transient) TObjectPtr<ULSFirstPersonSwordViewModel> ViewSword;

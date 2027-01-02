@@ -5,6 +5,7 @@
 class UStaticMesh;
 class UMaterialInterface;
 class UAnimSequence;
+class UAnimInstance;
 
 // Replaceable visual, animation timing, and matching blade collision geometry.
 UCLASS(Config=Game,DefaultConfig,meta=(DisplayName="Larpsouls Sword Visual"))
@@ -25,6 +26,12 @@ public:
     UPROPERTY(Config,EditAnywhere,Category="FirstPerson") FVector ViewOffset=FVector(65,28,-38);
     UPROPERTY(Config,EditAnywhere,Category="FirstPerson") FRotator ViewRotation=FRotator(-18,0,-18);
     UPROPERTY(Config,EditAnywhere,Category="FirstPerson",meta=(ClampMin="0.1",ClampMax="2")) float ViewScale=.70f;
+    // Optional Epic template pose copy. Local template assets are installed separately.
+    UPROPERTY(Config,EditAnywhere,Category="FirstPerson|PoseCopy") bool bUseFirstPersonPoseCopy=true;
+    UPROPERTY(Config,EditAnywhere,Category="FirstPerson|PoseCopy") TSoftClassPtr<UAnimInstance> FirstPersonPoseCopyClass{FSoftObjectPath(TEXT("/Game/FirstPerson/Anims/ABP_FP_Copy.ABP_FP_Copy_C"))};
+    UPROPERTY(Config,EditAnywhere,Category="FirstPerson|PoseCopy",meta=(ClampMin=".4",ClampMax="1.0")) float FirstPersonCopyDepthScale=.60f;
+    // Optional whole presentation offset in the source mesh's local coordinates.
+    UPROPERTY(Config,EditAnywhere,Category="FirstPerson|PoseCopy") FVector FirstPersonCopyMeshOffset=FVector::ZeroVector;
     // Local render-only weapon framing. Independent of unused legacy ViewOffset/Scale.
     UPROPERTY(Config,EditAnywhere,Category="FirstPerson|Viewmodel") FVector FirstPersonViewOffset=FVector(80,30,-29);
     UPROPERTY(Config,EditAnywhere,Category="FirstPerson|Viewmodel") FVector FirstPersonViewDirection=FVector(.55,-.30,.78);
