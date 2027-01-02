@@ -43,6 +43,7 @@ public:
     double GuardPressAt(const ACharacter* Player) const;
     bool IsAdaptiveGuardActive(const ACharacter* Player) const;
     uint64 VisibleSlash(const ACharacter* Player) const;
+    bool IsLiveSlash(const ACharacter* Player,uint64 Swing) const;
     bool SlashAlreadyHit(const ACharacter* Player,const AActor* Target,uint64 Swing) const;
     void ShowCutFeedback(bool bIncoming,const TCHAR* Grade,float Scale,float Damage,float Coverage);
 private:
@@ -79,6 +80,7 @@ private:
     void BeginDefense();
     void EndDefense(bool bReportWhiff=false);
     void ToggleCombatLog();
+    void CycleClashDebug();
     void Hint(const FString& Text,FColor Color=FColor::Silver);
     void DefenseHint(const FString& Text,FColor Color,bool bSticky=true);
     UFUNCTION() void ChargeStarted();

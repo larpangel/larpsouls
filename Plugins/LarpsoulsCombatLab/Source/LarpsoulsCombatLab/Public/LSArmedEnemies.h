@@ -35,7 +35,9 @@ public:
     void FindSteel(class ACharacter* Player,uint64 Swing,const struct FLSBladeArc& Arc,
                    double From,double To,struct FLSSteelImpact& Out,
                    double GuardFrom=0.,double GuardTo=0.,double PlayerPhase=0.,double PlayerDuration=0.,
-                   double PlayerOpen=0.,double PlayerClose=0.,bool PlayerMotionValid=false);
+                   double PlayerOpen=0.,double PlayerClose=0.,bool PlayerMotionValid=false,
+                   FVector PlayerTravel=FVector::ZeroVector,FLSSteelImpact* Follow=nullptr);
+    bool CommitPlayerSteel(ACharacter* Player,FLSSteelImpact& Hit,double PlayerPhase,uint64 Swing);
     bool CommitSteel(class ACharacter* Player,const struct FLSSteelImpact& Hit,double PlayerPhase,bool bAllowBind=true);
     bool SoftSteelDeflection() const;
     float OutgoingDeflectionScale(const ACharacter* Player,const AActor* Target,uint64 Swing) const;
@@ -78,6 +80,11 @@ struct FLSSteelImpact
     TWeakPtr<FLSArmedBot> Bot;
     uint64 Serial=0;
     bool Attacking=false,bTimedAssist=false,bRebound=false,bMargin=false;
+    bool bInitiative=false,bAssisted=false,bMeasured=false;
+    double SpeedA=0.,SpeedB=0.,WindowSeconds=0.,RecoveryA=0.,RecoveryB=0.;
+    float EnemyHold=0.f;
+    FVector BladeA0=FVector::ZeroVector,BladeA1=FVector::ZeroVector;
+    FVector BladeB0=FVector::ZeroVector,BladeB1=FVector::ZeroVector;
     double Time=2.,EnemyPhase=-1.,BacktrackMs=0.;
     FTransform HandA=FTransform::Identity,HandB=FTransform::Identity;
     FVector Point=FVector::ZeroVector,Normal=FVector::ZeroVector;

@@ -26,6 +26,15 @@ bool ULSOptionsLibrary::IsValidOptions(const FLSOptions& O)
         (O.MaxFPS==0||(O.MaxFPS>=20&&O.MaxFPS<=500))&&
         FMath::IsFinite(O.ExperimentalTimeScale)&&O.ExperimentalTimeScale>=.25f&&O.ExperimentalTimeScale<=1.f&&
         FMath::IsFinite(O.ExperimentalSlashSeconds)&&O.ExperimentalSlashSeconds>=.7f&&O.ExperimentalSlashSeconds<=1.65f&&
+        FMath::IsFinite(O.ClashPlayerMass)&&O.ClashPlayerMass>=0.25f&&O.ClashPlayerMass<=4.0f&&
+        FMath::IsFinite(O.ClashEnemyMass)&&O.ClashEnemyMass>=0.25f&&O.ClashEnemyMass<=4.0f&&
+        FMath::IsFinite(O.ClashMomentum)&&O.ClashMomentum>=0.25f&&O.ClashMomentum<=2.0f&&
+        FMath::IsFinite(O.ClashPhase)&&O.ClashPhase>=0.0f&&O.ClashPhase<=0.5f&&
+        FMath::IsFinite(O.ClashDead)&&O.ClashDead>=0.0f&&O.ClashDead<=0.5f&&
+        FMath::IsFinite(O.ClashRecoil)&&O.ClashRecoil>=0.0f&&O.ClashRecoil<=2.0f&&
+        FMath::IsFinite(O.ClashFastMS)&&O.ClashFastMS>=100.0f&&O.ClashFastMS<=175.0f&&
+        FMath::IsFinite(O.ClashNeutralMS)&&O.ClashNeutralMS>=180.0f&&O.ClashNeutralMS<=300.0f&&
+        FMath::IsFinite(O.ClashSlowMS)&&O.ClashSlowMS>=310.0f&&O.ClashSlowMS<=900.0f&&
         FMath::IsFinite(O.ExperimentalBacktrackMS)&&O.ExperimentalBacktrackMS>=0.f&&O.ExperimentalBacktrackMS<=200.f&&
         O.HitReactionMS>=60&&O.HitReactionMS<=600&&
         O.DashDistanceCM>=100&&O.DashDistanceCM<=700&&

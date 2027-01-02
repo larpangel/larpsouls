@@ -37,6 +37,16 @@ struct FLSOptions
     UPROPERTY(EditAnywhere, BlueprintReadWrite, Category="Experimental",meta=(ClampMin="0.7",ClampMax="1.65"))
     float ExperimentalSlashSeconds = 1.2f;
     UPROPERTY(EditAnywhere, BlueprintReadWrite, Category="Experimental") float ExperimentalBacktrackMS = 80.f;
+    UPROPERTY(EditAnywhere, BlueprintReadWrite, Category="Experimental") bool bClashInitiative = true;
+    UPROPERTY(EditAnywhere, BlueprintReadWrite, Category="Experimental") float ClashPlayerMass = 1.0f;
+    UPROPERTY(EditAnywhere, BlueprintReadWrite, Category="Experimental") float ClashEnemyMass = 1.0f;
+    UPROPERTY(EditAnywhere, BlueprintReadWrite, Category="Experimental") float ClashMomentum = 1.0f;
+    UPROPERTY(EditAnywhere, BlueprintReadWrite, Category="Experimental") float ClashPhase = 0.12f;
+    UPROPERTY(EditAnywhere, BlueprintReadWrite, Category="Experimental") float ClashDead = 0.12f;
+    UPROPERTY(EditAnywhere, BlueprintReadWrite, Category="Experimental") float ClashRecoil = 1.0f;
+    UPROPERTY(EditAnywhere, BlueprintReadWrite, Category="Experimental") float ClashFastMS = 140.0f;
+    UPROPERTY(EditAnywhere, BlueprintReadWrite, Category="Experimental") float ClashNeutralMS = 220.0f;
+    UPROPERTY(EditAnywhere, BlueprintReadWrite, Category="Experimental") float ClashSlowMS = 420.0f;
     // Visual-only, local camera impact settings. Zero intensity disables the effect.
     UPROPERTY(EditAnywhere, BlueprintReadWrite, Category="Experimental")
     float ImpactShakeIntensity = 0.65f;

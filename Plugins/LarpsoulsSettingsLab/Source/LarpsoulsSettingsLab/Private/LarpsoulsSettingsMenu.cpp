@@ -102,6 +102,27 @@ TSharedRef<SWidget> ULSSettingsMenu::RebuildWidget()
         AddRow(WidgetTree,Box,TEXT("Blade clash backtrack (ms)"),BacktrackMS);
         Add(Box,Label(WidgetTree,TEXT("0 = strict current-frame contact. Higher values compare measured recent blade poses; body damage is never rewound."),13,Muted));
         Add(Box,Label(WidgetTree,TEXT("World slow motion is separate. Slash duration scales normal player and enemy animations; charged player skill unchanged."),13,Muted));
+        Add(Box,Label(WidgetTree,TEXT("EXPERIMENTAL / CLASH INITIATIVE"),13,Muted));
+        ClashInitiative=WidgetTree->ConstructWidget<UCheckBox>();
+        AddRow(WidgetTree,Box,TEXT("Momentum on direct clashes"),ClashInitiative);
+        ClashPlayerMass=Number(WidgetTree,0.25f,4.0f,0.05f);
+        AddRow(WidgetTree,Box,TEXT("Your effective mass"),ClashPlayerMass);
+        ClashEnemyMass=Number(WidgetTree,0.25f,4.0f,0.05f);
+        AddRow(WidgetTree,Box,TEXT("Enemy effective mass"),ClashEnemyMass);
+        ClashMomentum=Number(WidgetTree,0.25f,2.0f,0.05f);
+        AddRow(WidgetTree,Box,TEXT("Momentum weight"),ClashMomentum);
+        ClashPhase=Number(WidgetTree,0.0f,0.5f,0.01f);
+        AddRow(WidgetTree,Box,TEXT("Phase weight"),ClashPhase);
+        ClashDead=Number(WidgetTree,0.0f,0.5f,0.01f);
+        AddRow(WidgetTree,Box,TEXT("Neutral margin (0 to 0.5)"),ClashDead);
+        ClashRecoil=Number(WidgetTree,0.0f,2.0f,0.05f);
+        AddRow(WidgetTree,Box,TEXT("Recoil intensity"),ClashRecoil);
+        ClashFastMS=Number(WidgetTree,100.0f,175.0f,5.0f);
+        AddRow(WidgetTree,Box,TEXT("Winner recovery (ms)"),ClashFastMS);
+        ClashNeutralMS=Number(WidgetTree,180.0f,300.0f,5.0f);
+        AddRow(WidgetTree,Box,TEXT("Mutual recovery (ms)"),ClashNeutralMS);
+        ClashSlowMS=Number(WidgetTree,310.0f,900.0f,10.0f);
+        AddRow(WidgetTree,Box,TEXT("Loser recovery (ms)"),ClashSlowMS);
         Add(Box,Label(WidgetTree,TEXT("EXPERIMENTAL / SWORD HITBOX"),13,Muted));
         SwordReach=Number(WidgetTree,.8f,1.6f,.05f);
         SwordRadius=Number(WidgetTree,3.f,15.f,.5f);
@@ -208,6 +229,16 @@ TSharedRef<SWidget> ULSSettingsMenu::RebuildWidget()
         FPSLimit->OnValueChanged.AddDynamic(this,&ULSSettingsMenu::FPSLimitChanged);
         TimeScale->OnValueChanged.AddDynamic(this,&ULSSettingsMenu::TimeScaleChanged);
         SlashSeconds->OnValueChanged.AddDynamic(this,&ULSSettingsMenu::SlashSecondsChanged);
+        ClashInitiative->OnCheckStateChanged.AddDynamic(this,&ULSSettingsMenu::ClashInitiativeChanged);
+        ClashPlayerMass->OnValueChanged.AddDynamic(this,&ULSSettingsMenu::ClashPlayerMassChanged);
+        ClashEnemyMass->OnValueChanged.AddDynamic(this,&ULSSettingsMenu::ClashEnemyMassChanged);
+        ClashMomentum->OnValueChanged.AddDynamic(this,&ULSSettingsMenu::ClashMomentumChanged);
+        ClashPhase->OnValueChanged.AddDynamic(this,&ULSSettingsMenu::ClashPhaseChanged);
+        ClashDead->OnValueChanged.AddDynamic(this,&ULSSettingsMenu::ClashDeadChanged);
+        ClashRecoil->OnValueChanged.AddDynamic(this,&ULSSettingsMenu::ClashRecoilChanged);
+        ClashFastMS->OnValueChanged.AddDynamic(this,&ULSSettingsMenu::ClashFastMSChanged);
+        ClashNeutralMS->OnValueChanged.AddDynamic(this,&ULSSettingsMenu::ClashNeutralMSChanged);
+        ClashSlowMS->OnValueChanged.AddDynamic(this,&ULSSettingsMenu::ClashSlowMSChanged);
         BacktrackMS->OnValueChanged.AddDynamic(this,&ULSSettingsMenu::BacktrackChanged);
         HitReaction->OnValueChanged.AddDynamic(this,&ULSSettingsMenu::HitReactionChanged);
         Knockback->OnValueChanged.AddDynamic(this,&ULSSettingsMenu::KnockbackChanged);
@@ -233,6 +264,7 @@ void ULSSettingsMenu::NativeConstruct()
 }
 void ULSSettingsMenu::Refresh()
 {
+    if(!ClashInitiative||!ClashPlayerMass||!ClashEnemyMass||!ClashMomentum||!ClashPhase||!ClashDead||!ClashRecoil||!ClashFastMS||!ClashNeutralMS||!ClashSlowMS)return;
     if(!SensSlider||!SensNumber||!RefDPI||!GameDPI||!Invert||!FOVNumber||!Graphics||!ImpactIntensity||!ImpactDuration||!ImpactSurfaces||!FPPSwordSize||!FPPSwordMotion||!FPPSwordRight||!FPPSwordDown||!SwordSwingVolume||!SwordImpactVolume||!SwordChargeVolume||!ChargeControls||!HudLength||!ParryWindow||!ParrySlider||!ParryAssistRadius||!ParryStun||!ParryFeedback||!SkillMinCharge||!SkillFullCharge||!FPSLimit||!TimeScale||!SlashSeconds||!BacktrackMS||!HitReaction||!SwordReach||!SwordRadius||!HealthRegen||!HealthDelay||!DashDistance||!DashCost||!MovementSpeed||!SprintSpeed||!SprintCost||!Knockback)return;
     bRefreshing=true;
     SensSlider->SetValue(FMath::Min(10.f,Draft.CS2Sensitivity));SensNumber->SetValue(Draft.CS2Sensitivity);
@@ -249,6 +281,16 @@ void ULSSettingsMenu::Refresh()
     SkillMinCharge->SetValue(Draft.SkillMinimumChargeMS);SkillFullCharge->SetValue(Draft.SkillFullChargeMS);
     TimeScale->SetValue(Draft.ExperimentalTimeScale);
     SlashSeconds->SetValue(Draft.ExperimentalSlashSeconds);
+    ClashInitiative->SetIsChecked(Draft.bClashInitiative);
+    ClashPlayerMass->SetValue(Draft.ClashPlayerMass);
+    ClashEnemyMass->SetValue(Draft.ClashEnemyMass);
+    ClashMomentum->SetValue(Draft.ClashMomentum);
+    ClashPhase->SetValue(Draft.ClashPhase);
+    ClashDead->SetValue(Draft.ClashDead);
+    ClashRecoil->SetValue(Draft.ClashRecoil);
+    ClashFastMS->SetValue(Draft.ClashFastMS);
+    ClashNeutralMS->SetValue(Draft.ClashNeutralMS);
+    ClashSlowMS->SetValue(Draft.ClashSlowMS);
     BacktrackMS->SetValue(Draft.ExperimentalBacktrackMS);
     FPSLimit->SetValue(Draft.MaxFPS);HitReaction->SetValue(Draft.HitReactionMS);Knockback->SetValue(Draft.EnemyKnockbackCM);
     DashDistance->SetValue(Draft.DashDistanceCM);DashCost->SetValue(Draft.DashStaminaCost);
@@ -315,6 +357,16 @@ void ULSSettingsMenu::TimeScaleChanged(float V)
 {if(!bRefreshing&&FMath::IsFinite(V))Draft.ExperimentalTimeScale=FMath::Clamp(V,.25f,1.f);}
 void ULSSettingsMenu::SlashSecondsChanged(float V)
 {if(!bRefreshing&&FMath::IsFinite(V))Draft.ExperimentalSlashSeconds=FMath::Clamp(V,.7f,1.65f);}
+void ULSSettingsMenu::ClashInitiativeChanged(bool V){if(!bRefreshing)Draft.bClashInitiative=V;}
+void ULSSettingsMenu::ClashPlayerMassChanged(float V){if(!bRefreshing&&FMath::IsFinite(V))Draft.ClashPlayerMass=FMath::Clamp(V,0.25f,4.0f);}
+void ULSSettingsMenu::ClashEnemyMassChanged(float V){if(!bRefreshing&&FMath::IsFinite(V))Draft.ClashEnemyMass=FMath::Clamp(V,0.25f,4.0f);}
+void ULSSettingsMenu::ClashMomentumChanged(float V){if(!bRefreshing&&FMath::IsFinite(V))Draft.ClashMomentum=FMath::Clamp(V,0.25f,2.0f);}
+void ULSSettingsMenu::ClashPhaseChanged(float V){if(!bRefreshing&&FMath::IsFinite(V))Draft.ClashPhase=FMath::Clamp(V,0.0f,0.5f);}
+void ULSSettingsMenu::ClashDeadChanged(float V){if(!bRefreshing&&FMath::IsFinite(V))Draft.ClashDead=FMath::Clamp(V,0.0f,0.5f);}
+void ULSSettingsMenu::ClashRecoilChanged(float V){if(!bRefreshing&&FMath::IsFinite(V))Draft.ClashRecoil=FMath::Clamp(V,0.0f,2.0f);}
+void ULSSettingsMenu::ClashFastMSChanged(float V){if(!bRefreshing&&FMath::IsFinite(V))Draft.ClashFastMS=FMath::Clamp(V,100.0f,175.0f);}
+void ULSSettingsMenu::ClashNeutralMSChanged(float V){if(!bRefreshing&&FMath::IsFinite(V))Draft.ClashNeutralMS=FMath::Clamp(V,180.0f,300.0f);}
+void ULSSettingsMenu::ClashSlowMSChanged(float V){if(!bRefreshing&&FMath::IsFinite(V))Draft.ClashSlowMS=FMath::Clamp(V,310.0f,900.0f);}
 void ULSSettingsMenu::BacktrackChanged(float V)
 {if(!bRefreshing&&FMath::IsFinite(V))Draft.ExperimentalBacktrackMS=FMath::Clamp(V,0.f,200.f);}
 void ULSSettingsMenu::HitReactionChanged(float V)

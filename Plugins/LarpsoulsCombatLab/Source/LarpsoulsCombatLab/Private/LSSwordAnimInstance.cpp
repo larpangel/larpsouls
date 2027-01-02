@@ -264,12 +264,12 @@ protected:
         if(bGuardChoiceMade)GuardChoiceBlend=FMath::FInterpConstantTo(GuardChoiceBlend,1.f,Dt,(!GuardSearch.IsEmpty()&&GuardSearch[0].bHighDiagonal)?40.f:24.f);
         A->ClashBiasAge+=FMath::Max(0.f,Dt);
         ClashBiasOffset=A->ClashBiasLocal*larpsouls::combat::adaptive_guard::micro_envelope(A->ClashBiasAge,A->ClashBiasETA);
-        if(A->SteelAge<A->SteelHold+SteelRelease)
+        if(A->SteelAge<A->SteelHold+A->SteelFade)
         {
             A->SteelAge+=FMath::Max(0.f,Dt);
             if(auto* Mesh=A->GetSkelMeshComponent();Mesh&&Grounded&&Dt<=.125f)
             {
-                const double T=FMath::Clamp(double((A->SteelAge-A->SteelHold)/SteelRelease),0.,1.);
+                const double T=FMath::Clamp(double((A->SteelAge-A->SteelHold)/A->SteelFade),0.,1.);
                 ContactWeight=1.-T*T*(3.-2.*T);
                 // Critical damping with a bounded outward displacement from contact.
                 FTransform Goal=A->SteelWorld;
@@ -605,7 +605,7 @@ FVector ULSSwordAnimInstance::SteelTarget() const
 void ULSSwordAnimInstance::DrawSteelError() const
 {
 #if ENABLE_DRAW_DEBUG
-    if(SteelAge<=0.f||SteelAge>SteelHold+SteelRelease)return;
+    if(SteelAge<=0.f||SteelAge>SteelHold+SteelFade)return;
     const auto* Mesh=GetSkelMeshComponent();
     if(!Mesh||!GetWorld())return;
     const FVector Target=SteelTarget(),Actual=Mesh->GetSocketLocation(SteelBones[2]);
@@ -626,7 +626,7 @@ void ULSSwordAnimInstance::SetSteelSource(UAnimSequence* Clip)
     bClashBiasPlanned=false;ClashBiasAge=100.;ClashBiasETA=0.;ClashBiasLocal=FVector::ZeroVector;
 }
 
-void ULSSwordAnimInstance::BeginSteelContact(const FTransform& HandWorld,const FVector& OutwardWorld,float HoldSeconds,float RetreatCM,double Phase,bool bBind,bool bHighGuard,const FTransform* HighGuardVisual)
+void ULSSwordAnimInstance::BeginSteelContact(const FTransform& HandWorld,const FVector& OutwardWorld,float HoldSeconds,float RetreatCM,double Phase,bool bBind,bool bHighGuard,const FTransform* HighGuardVisual,float RecoverySeconds)
 {
     check(IsInGameThread());
     CancelSteelContact();
@@ -667,6 +667,8 @@ void ULSSwordAnimInstance::BeginSteelContact(const FTransform& HandWorld,const F
     SteelOut=OutwardWorld.GetSafeNormal();
     SteelTravel=FMath::Clamp(RetreatCM,0.f,12.f);
     SteelHold=FMath::Clamp(HoldSeconds,0.f,bBind?2.2f:.25f);
+    // Complete the winning hand's return before the next attack is legal.
+    SteelFade=RecoverySeconds>0.f?FMath::Clamp(RecoverySeconds-SteelHold,.05f,SteelRelease):SteelRelease;
     bSteelBind=bBind;
     SteelAge=0.f;
 }
