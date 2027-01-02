@@ -93,6 +93,18 @@ TSharedRef<SWidget> ULSSettingsMenu::RebuildWidget()
         ChargeControls->AddOption(ChargeName(ELSChargeInputMode::LegacyChord));
         AddRow(WidgetTree,Box,TEXT("Sword skill input"),ChargeControls);
         Add(Box,Label(WidgetTree,TEXT("E: instant LMB attack, hold E to charge. LMB mode: tap to attack, hold to charge. Release to cast after minimum charge; RMB: timed parry, hold to block. Applies after closing Settings and releasing keys."),13,Muted));
+        Add(Box,Label(WidgetTree,TEXT("EXPERIMENTAL / SWORD HITBOX"),13,Muted));
+        SwordReach=Number(WidgetTree,.8f,1.6f,.05f);
+        SwordRadius=Number(WidgetTree,3.f,15.f,.5f);
+        AddRow(WidgetTree,Box,TEXT("Sword reach (1 = original)"),SwordReach);
+        AddRow(WidgetTree,Box,TEXT("Sword hitbox radius (cm)"),SwordRadius);
+        Add(Box,Label(WidgetTree,TEXT("Both player and armed enemies. Defaults 1.20 and 6.5 cm; originals 1.00 and 5 cm. Next swing."),13,Muted));
+        Add(Box,Label(WidgetTree,TEXT("EXPERIMENTAL / VITALS"),13,Muted));
+        HealthRegen=Number(WidgetTree,0.f,2.f,.05f);
+        HealthDelay=Number(WidgetTree,0.f,15.f,.5f);
+        AddRow(WidgetTree,Box,TEXT("Player HP regeneration (HP/s)"),HealthRegen);
+        AddRow(WidgetTree,Box,TEXT("Regeneration combat delay (s)"),HealthDelay);
+        Add(Box,Label(WidgetTree,TEXT("Player only. Defaults .25 HP/s after 4 seconds without combat. Zero rate disables it."),13,Muted));
         Add(Box,Label(WidgetTree,TEXT("EXPERIMENTAL / SWORD SKILL"),13,Muted));
         SkillMinCharge=Number(WidgetTree,160.f,600.f,10.f);
         SkillFullCharge=Number(WidgetTree,300.f,1600.f,25.f);
@@ -167,6 +179,10 @@ TSharedRef<SWidget> ULSSettingsMenu::RebuildWidget()
         SkillFullCharge->OnValueChanged.AddDynamic(this,&ULSSettingsMenu::SkillFullChargeChanged);
         FPSLimit->OnValueChanged.AddDynamic(this,&ULSSettingsMenu::FPSLimitChanged);
         HitReaction->OnValueChanged.AddDynamic(this,&ULSSettingsMenu::HitReactionChanged);
+        SwordReach->OnValueChanged.AddDynamic(this,&ULSSettingsMenu::SwordReachChanged);
+        SwordRadius->OnValueChanged.AddDynamic(this,&ULSSettingsMenu::SwordRadiusChanged);
+        HealthRegen->OnValueChanged.AddDynamic(this,&ULSSettingsMenu::HealthRegenChanged);
+        HealthDelay->OnValueChanged.AddDynamic(this,&ULSSettingsMenu::HealthDelayChanged);
         Graphics->OnSelectionChanged.AddDynamic(this,&ULSSettingsMenu::GraphicsChanged);
         ChargeControls->OnSelectionChanged.AddDynamic(this,&ULSSettingsMenu::ChargeControlsChanged);
         ResetButton->OnClicked.AddDynamic(this,&ULSSettingsMenu::ResetOptions);
@@ -180,7 +196,7 @@ void ULSSettingsMenu::NativeConstruct()
 }
 void ULSSettingsMenu::Refresh()
 {
-    if(!SensSlider||!SensNumber||!RefDPI||!GameDPI||!Invert||!FOVNumber||!Graphics||!ImpactIntensity||!ImpactDuration||!ImpactSurfaces||!FPPSwordSize||!FPPSwordMotion||!FPPSwordRight||!FPPSwordDown||!SwordSwingVolume||!SwordImpactVolume||!SwordChargeVolume||!ChargeControls||!HudLength||!ParryWindow||!ParrySlider||!ParryStun||!ParryFeedback||!SkillMinCharge||!SkillFullCharge||!FPSLimit||!HitReaction)return;
+    if(!SensSlider||!SensNumber||!RefDPI||!GameDPI||!Invert||!FOVNumber||!Graphics||!ImpactIntensity||!ImpactDuration||!ImpactSurfaces||!FPPSwordSize||!FPPSwordMotion||!FPPSwordRight||!FPPSwordDown||!SwordSwingVolume||!SwordImpactVolume||!SwordChargeVolume||!ChargeControls||!HudLength||!ParryWindow||!ParrySlider||!ParryStun||!ParryFeedback||!SkillMinCharge||!SkillFullCharge||!FPSLimit||!HitReaction||!SwordReach||!SwordRadius||!HealthRegen||!HealthDelay)return;
     bRefreshing=true;
     SensSlider->SetValue(FMath::Min(10.f,Draft.CS2Sensitivity));SensNumber->SetValue(Draft.CS2Sensitivity);
     RefDPI->SetValue(Draft.ReferenceDPI);GameDPI->SetValue(Draft.ActualDPI);
@@ -194,6 +210,8 @@ void ULSSettingsMenu::Refresh()
     ParryStun->SetValue(Draft.ParryStunMS);ParryFeedback->SetValue(Draft.ParryFeedbackIntensity);
     SkillMinCharge->SetValue(Draft.SkillMinimumChargeMS);SkillFullCharge->SetValue(Draft.SkillFullChargeMS);
     FPSLimit->SetValue(Draft.MaxFPS);HitReaction->SetValue(Draft.HitReactionMS);
+    SwordReach->SetValue(Draft.SwordReachMultiplier);SwordRadius->SetValue(Draft.SwordHitboxRadiusCM);
+    HealthRegen->SetValue(Draft.HealthRegenPerSecond);HealthDelay->SetValue(Draft.HealthRegenDelaySeconds);
     Graphics->SetSelectedOption(Draft.GraphicsProfile==ELSGraphicsProfile::Laptop?TEXT("Laptop"):TEXT("Cinematic"));
     ChargeControls->SetSelectedOption(ChargeName(Draft.ChargeInputMode));
     bRefreshing=false;RefreshMatch();
@@ -245,6 +263,14 @@ void ULSSettingsMenu::FPSLimitChanged(float V)
 }
 void ULSSettingsMenu::HitReactionChanged(float V)
 {if(!bRefreshing&&FMath::IsFinite(V))Draft.HitReactionMS=FMath::RoundToInt(FMath::Clamp(V,60.f,600.f));}
+void ULSSettingsMenu::SwordReachChanged(float V)
+{if(!bRefreshing&&FMath::IsFinite(V))Draft.SwordReachMultiplier=FMath::Clamp(V,.8f,1.6f);}
+void ULSSettingsMenu::SwordRadiusChanged(float V)
+{if(!bRefreshing&&FMath::IsFinite(V))Draft.SwordHitboxRadiusCM=FMath::Clamp(V,3.f,15.f);}
+void ULSSettingsMenu::HealthRegenChanged(float V)
+{if(!bRefreshing&&FMath::IsFinite(V))Draft.HealthRegenPerSecond=FMath::Clamp(V,0.f,2.f);}
+void ULSSettingsMenu::HealthDelayChanged(float V)
+{if(!bRefreshing&&FMath::IsFinite(V))Draft.HealthRegenDelaySeconds=FMath::Clamp(V,0.f,15.f);}
 void ULSSettingsMenu::GraphicsChanged(FString Item,ESelectInfo::Type SelectionType){(void)SelectionType;if(!bRefreshing)Draft.GraphicsProfile=Item==TEXT("Cinematic")?ELSGraphicsProfile::Cinematic:ELSGraphicsProfile::Laptop;}
 void ULSSettingsMenu::ChargeControlsChanged(FString Item,ESelectInfo::Type SelectionType)
 {

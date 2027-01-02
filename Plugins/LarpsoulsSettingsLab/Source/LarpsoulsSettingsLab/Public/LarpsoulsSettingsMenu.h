@@ -35,6 +35,10 @@ private:
     UPROPERTY(Transient) TObjectPtr<UComboBoxString> Graphics;
     UPROPERTY(Transient) TObjectPtr<USpinBox> FPSLimit;
     UPROPERTY(Transient) TObjectPtr<USpinBox> HitReaction;
+    UPROPERTY(Transient) TObjectPtr<USpinBox> SwordReach;
+    UPROPERTY(Transient) TObjectPtr<USpinBox> SwordRadius;
+    UPROPERTY(Transient) TObjectPtr<USpinBox> HealthRegen;
+    UPROPERTY(Transient) TObjectPtr<USpinBox> HealthDelay;
     UPROPERTY(Transient) TObjectPtr<UComboBoxString> ChargeControls;
     UPROPERTY(Transient) TObjectPtr<USpinBox> ImpactIntensity;
     UPROPERTY(Transient) TObjectPtr<USpinBox> ImpactDuration;
@@ -78,6 +82,10 @@ private:
     UFUNCTION() void SkillFullChargeChanged(float V);
     UFUNCTION() void FPSLimitChanged(float V);
     UFUNCTION() void HitReactionChanged(float V);
+    UFUNCTION() void SwordReachChanged(float V);
+    UFUNCTION() void SwordRadiusChanged(float V);
+    UFUNCTION() void HealthRegenChanged(float V);
+    UFUNCTION() void HealthDelayChanged(float V);
     UFUNCTION() void GraphicsChanged(FString Item,ESelectInfo::Type SelectionType);
     UFUNCTION() void ChargeControlsChanged(FString Item,ESelectInfo::Type SelectionType);
     UFUNCTION() void ApplyOptions();

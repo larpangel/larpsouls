@@ -25,6 +25,10 @@ bool ULSOptionsLibrary::IsValidOptions(const FLSOptions& O)
         O.FOV>=60.0f && O.FOV<=120.0f &&
         (O.MaxFPS==0||(O.MaxFPS>=20&&O.MaxFPS<=500))&&
         O.HitReactionMS>=60&&O.HitReactionMS<=600&&
+        FMath::IsFinite(O.SwordReachMultiplier)&&O.SwordReachMultiplier>=.8f&&O.SwordReachMultiplier<=1.6f&&
+        FMath::IsFinite(O.SwordHitboxRadiusCM)&&O.SwordHitboxRadiusCM>=3.f&&O.SwordHitboxRadiusCM<=15.f&&
+        FMath::IsFinite(O.HealthRegenPerSecond)&&O.HealthRegenPerSecond>=0.f&&O.HealthRegenPerSecond<=2.f&&
+        FMath::IsFinite(O.HealthRegenDelaySeconds)&&O.HealthRegenDelaySeconds>=0.f&&O.HealthRegenDelaySeconds<=15.f&&
         FMath::IsFinite(O.ImpactShakeIntensity) && O.ImpactShakeIntensity>=0.f && O.ImpactShakeIntensity<=2.f &&
         O.ImpactShakeDurationMS>=60 && O.ImpactShakeDurationMS<=250 &&
         FMath::IsFinite(O.FirstPersonSwordSize) && O.FirstPersonSwordSize>=.4f && O.FirstPersonSwordSize<=1.f &&

@@ -26,6 +26,16 @@ inline std::optional<Span> clip(double previous, double current,
 // Steps sample a continuous capsule down the blade at each temporal slice.
 // Half-radius spacing limits between-slice misses without inflating damage.
 inline constexpr int max_steps = 96;
+// Shared experimental geometry for player and enemy. Extend from the blade
+// base (not the transform origin), independently tune capsule thickness.
+inline double reach_scale(double m) noexcept{return std::isfinite(m)?std::clamp(m,.8,1.6):1.;}
+inline double hit_radius(double cm) noexcept{return std::isfinite(cm)?std::clamp(cm,3.,15.):5.;}
+template<typename V> inline V extended_tip(V base,V tip,double m){return base+(tip-base)*reach_scale(m);}
+inline double reach_extension(double blade_length,double model_scale,double m,double radius,double original_radius) noexcept {
+    if(!std::isfinite(blade_length)||blade_length<0.||!std::isfinite(model_scale)||model_scale<=0.||
+       !std::isfinite(original_radius)||original_radius<=0.)return 0.;
+    return blade_length*model_scale*(reach_scale(m)-1.)+hit_radius(radius)-original_radius;
+}
 inline int subdivisions(double travel_bound_cm, double radius_cm) noexcept {
     if (!std::isfinite(travel_bound_cm) || !std::isfinite(radius_cm) ||
         travel_bound_cm < 0 || radius_cm <= 0) return 0;

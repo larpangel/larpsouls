@@ -5,6 +5,7 @@
 #include "LSFirstPersonSwordViewModel.h"
 #include "LSImpactCameraModifier.h"
 #include "LSChargedSlashProjectile.h"
+#include "LSHealthRegeneration.h"
 #include "LarpsoulsOptions.h"
 #include "Camera/PlayerCameraManager.h"
 #include "Camera/CameraComponent.h"
@@ -453,6 +454,7 @@ float ULSArenaBridge::ResolveIncomingSword(AActor* Attacker,AActor* Defender,con
 {
     if(!State||!Technique||Defender!=Pawn.Get()||!Living(Attacker)||Attacker==Defender||
         Attacker->GetWorld()!=GetWorld()||ContactPoint.ContainsNaN())return 1.f;
+    ULSHealthRegeneration::NoteCombat(Defender);
     if(!CanMobility()||Technique->IsEvadeBusy()||State->AttackMontage.IsValid()||State->bCharging)
     {
         DefenseHint(TEXT("Incoming hit: defense unavailable"),FColor::Orange);return 1.f;
@@ -852,8 +854,9 @@ bool ULSArenaBridge::StartSlash(bool bSkill,float Fraction)
     if(State->BladeDiag.Mode){State->BladeDiag.ClipName=Sequence->GetPathName();State->BladeDiag.ClipLength=Montage->GetPlayLength();}
     if(auto* A=Cast<ULSSwordAnimInstance>(Anim))A->SetCombatVisualState(State->bSprintActive,false,true);
     State->SwingDuration=Duration;State->ActiveOpen=Open;State->ActiveClose=Close;
-    State->BladeBaseLocal=S->BladeBaseLocal;State->BladeTipLocal=S->BladeTipLocal;
-    State->SweepRadius=FMath::Clamp(S->BladeSweepRadius,1.f,15.f);
+    State->BladeBaseLocal=S->BladeBaseLocal;
+    State->BladeTipLocal=blade::extended_tip(S->BladeBaseLocal,S->BladeTipLocal,Options.SwordReachMultiplier);
+    State->SweepRadius=float(blade::hit_radius(Options.SwordHitboxRadiusCM));
     // Offscreen/FPP sword collision still requires the actual evaluated bones.
     // Scope the additional evaluation expense and restore the template flags.
     State->SwingMesh=Mesh;State->OldAnimTickOption=Mesh->VisibilityBasedAnimTickOption;
@@ -947,7 +950,7 @@ bool ApplySwordDamage(AActor* Target,AActor* Causer,float Damage,const FVector& 
         }
     }
     if(Matched!=4)return false;
-    Target->ProcessEvent(F,Data);return true;
+    Target->ProcessEvent(F,Data);ULSHealthRegeneration::NoteCombat(Causer);return true;
 }
 }
 void ULSArenaBridge::TechniqueBoundary(ELSCombatEvent Kind,int64 ActionID)

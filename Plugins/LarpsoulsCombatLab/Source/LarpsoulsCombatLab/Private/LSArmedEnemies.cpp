@@ -44,6 +44,8 @@ struct FLSArmedBot
     larpsouls::enemy::boss::Cycle BossCycle;
     bool bBoss=false,bBossGlow=false;
     double ChargeUntil=-1.,ActiveDuration=1.12,ActiveCooldown=.26,ActiveDamageScale=1.;
+    FVector ActiveBladeBase=FVector(0,0,13),ActiveBladeTip=FVector(0,0,90);
+    double ActiveContactLimit=215.;float ActiveSweepRadius=5.f;
     TWeakObjectPtr<UMaterialInterface> OriginalBlade;
     TWeakObjectPtr<UPointLightComponent> BossLight;
     int32 BladeSlot=INDEX_NONE;
@@ -350,12 +352,12 @@ void Sample(FLSArmedBot& B,ACharacter* Player,const FDamageCall& Call,const larp
                           FMath::Lerp(A.GetScale3D(),Z.GetScale3D(),U));
     };
     const FTransform First=PoseAt(Span->begin), Last=PoseAt(Span->end);
-    const double Extent=FMath::Max(S->BladeBaseLocal.Size(),S->BladeTipLocal.Size());
+    const double Extent=FMath::Max(B.ActiveBladeBase.Size(),B.ActiveBladeTip.Size());
     const double Travel=FVector::Dist(First.GetLocation(),Last.GetLocation())+Extent*(
         FMath::Max(First.GetScale3D().GetAbsMax(),Last.GetScale3D().GetAbsMax())*
         First.GetRotation().AngularDistance(Last.GetRotation())+
         (First.GetScale3D()-Last.GetScale3D()).GetAbsMax());
-    const int Steps=blade::subdivisions(Travel,S->BladeSweepRadius);
+    const int Steps=blade::subdivisions(Travel,B.ActiveSweepRadius);
     if (!Steps) return;
     auto* Bridge=W->GetSubsystem<ULSArenaBridge>();
     if (!Bridge || !Enemy->IsA(Call.Source->PropertyClass)) return;
@@ -363,7 +365,7 @@ void Sample(FLSArmedBot& B,ACharacter* Player,const FDamageCall& Call,const larp
     Objects.AddObjectTypesToQuery(ECC_Pawn);
     FCollisionQueryParams Query(SCENE_QUERY_STAT(LSArmedBlade),false,Enemy);
     Query.bFindInitialOverlaps=true;
-    const auto Shape=FCollisionShape::MakeSphere(S->BladeSweepRadius);
+    const auto Shape=FCollisionShape::MakeSphere(B.ActiveSweepRadius);
     const auto Serial=B.Duel.serial;
     TArray<FHitResult> Hits;
     for (int I=0;I<=Steps;++I)
@@ -372,10 +374,10 @@ void Sample(FLSArmedBot& B,ACharacter* Player,const FDamageCall& Call,const larp
         const double SampleTime=FMath::Lerp(Prev,T,U);
         const FVector Body=FMath::Lerp(Start,End,U);
         const FTransform Pose=PoseAt(U);
-        const FVector Base=Pose.TransformPosition(S->BladeBaseLocal);
-        const FVector Tip=Pose.TransformPosition(S->BladeTipLocal);
+        const FVector Base=Pose.TransformPosition(B.ActiveBladeBase);
+        const FVector Tip=Pose.TransformPosition(B.ActiveBladeTip);
         const double Distance=FVector::Dist(Body,Player->GetActorLocation());
-        if (Distance>R.limit) continue;
+        if (Distance>B.ActiveContactLimit) continue;
         Hits.Reset();
         W->SweepMultiByObjectType(Hits,Base,Tip,FQuat::Identity,Objects,Shape,Query);
         for (const auto& Hit : Hits)
@@ -390,7 +392,7 @@ void Sample(FLSArmedBot& B,ACharacter* Player,const FDamageCall& Call,const larp
             Call.Source->SetObjectPropertyValue_InContainer(Addr,Enemy);
             *Call.Location->ContainerPtrToValuePtr<FVector>(Addr)=Point;
             *Call.Impulse->ContainerPtrToValuePtr<FVector>(Addr)=FVector::ZeroVector;
-            if (!B.Duel.accept(Serial,SampleTime,Distance,R.limit,true,true)) continue;
+            if (!B.Duel.accept(Serial,SampleTime,Distance,B.ActiveContactLimit,true,true)) continue;
             const float Factor=Bridge->ResolveIncomingSword(Enemy,Player,Point);
             UE_LOG(LogLSArmed,Log,TEXT("%s strike %llu contact t=%.3f factor=%.2f"),
                 *Enemy->GetName(),static_cast<unsigned long long>(Serial),SampleTime,Factor);
@@ -426,6 +428,11 @@ bool StartStrike(FLSArmedBot& B,ACharacter* Player,const larpsouls::enemy::Rules
     if(!M)return false;
     if(!B.Duel.begin(Now,Open,Close)){Graph->Montage_Stop(.04f,M);return false;}
     B.ActiveDuration=Duration;B.ActiveCooldown=B.bBoss?Spec.cooldown:R.cooldown;B.ActiveDamageScale=B.bBoss?Spec.damage:1.;
+    const auto Options=ULSOptionsLibrary::LoadOptions();
+    B.ActiveBladeBase=S->BladeBaseLocal;
+    B.ActiveBladeTip=blade::extended_tip(S->BladeBaseLocal,S->BladeTipLocal,Options.SwordReachMultiplier);
+    B.ActiveSweepRadius=float(blade::hit_radius(Options.SwordHitboxRadiusCM));
+    B.ActiveContactLimit=R.limit;
     if(B.bBoss)B.BossCycle.started();
     B.Swing=M;B.Victim=Player;
     B.LastGrip=Grip(B,S);B.LastBody=P->GetActorLocation();B.SampleTime=Now;
@@ -553,10 +560,13 @@ void ULSArmedEnemies::AfterActors(UWorld* World,ELevelTick TickType,float DeltaS
 {
     if (World!=GetWorld() || !World || World->GetNetMode()!=NM_Standalone ||
         TickType!=LEVELTICK_All || DeltaSeconds<=0.f || !World->HasBegunPlay()) return;
-    if(HitReactions)HitReactions->Update(World,World->GetTimeSeconds(),ULSOptionsLibrary::LoadOptions().HitReactionMS);
+    const auto Saved=ULSOptionsLibrary::LoadOptions();
+    if(HitReactions)HitReactions->Update(World,World->GetTimeSeconds(),Saved.HitReactionMS);
     if(!bEnabled)return;
     const auto* S=GetDefault<ULSWeaponVisualSettings>();
-    const larpsouls::enemy::Rules R{PursuitCm,CommitCm,ContactLimitCm,CrowdCm,FacingCos,
+    const double Extra=larpsouls::combat::blade::reach_extension((S->BladeTipLocal-S->BladeBaseLocal).Size(),
+        S->HandScale,Saved.SwordReachMultiplier,Saved.SwordHitboxRadiusCM,S->BladeSweepRadius);
+    const larpsouls::enemy::Rules R{PursuitCm,CommitCm+Extra,ContactLimitCm+Extra,CrowdCm,FacingCos,
                                   CooldownSeconds,StaggerSeconds,SwingSeconds};
     const double Now=World->GetTimeSeconds();
     auto* PC=World->GetFirstPlayerController();

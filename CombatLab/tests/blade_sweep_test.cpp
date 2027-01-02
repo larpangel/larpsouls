@@ -84,6 +84,12 @@ static void run(double frame_seconds,double phase_offset,double duration,
 }
 int main() {
     const double nan=std::numeric_limits<double>::quiet_NaN();
+    check(near(extended_tip(13.,90.,1.),90.),"original blade at multiplier 1");
+    check(near(extended_tip(13.,90.,1.2),105.4),"extend from blade base, not grip");
+    check(near(extended_tip(13.,90.,.8),74.6),"shortened test blade");
+    check(near(reach_scale(nan),1.)&&near(reach_scale(4.),1.6),"invalid and capped reach");
+    check(near(hit_radius(nan),5.)&&near(hit_radius(99.),15.)&&near(hit_radius(0.),3.),"radius validation");
+    check(near(reach_extension(77.,1.,1.2,6.5,5.),16.9),"enemy commit/contact extends by same physical change");
     check(!clip(0,.1,.2,.5),"pre-windup");
     check(!clip(.5,.7,.2,.5),"post-recovery");
     check(!clip(.1,.2,.2,.5),"touch open without duration");
