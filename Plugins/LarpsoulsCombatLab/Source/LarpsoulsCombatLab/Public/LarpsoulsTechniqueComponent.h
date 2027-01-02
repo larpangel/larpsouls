@@ -93,6 +93,7 @@ public:
     UFUNCTION(BlueprintCallable,Category="Larpsouls|Technique")
     void AdvanceChargeInput(bool bCanAct);
     bool SetChargeInputMode(ELSChargeInputMode Mode);
+    bool SetChargeTiming(int32 MinimumMS,int32 FullMS);
     void ResetChargeInputAfterFlush();
     // Bind ONE Enhanced Input action (default Shift); X=right, Y=forward,
     // sampled from the current movement input. bCanAct includes game-specific

@@ -76,6 +76,21 @@ int main(){
     check(!modes.edge(L,true,704),"repeat held");
     check(!modes.edge(L,false,705),"release normal");
     check(!modes.set_mode(ChargeMode::HoldLeft,704)&&modes.mode()==ChargeMode::LegacyChord,"backward mode switch rejected");
+    // Fast, normal and slow configurable rules preserve tap classification and
+    // cannot be changed during a charge, including on a low-FPS release.
+    for(const auto rule:{ChargeRules{160,300,250,false,140},ChargeRules{250,750,250,false,140},ChargeRules{600,1600,250,false,140}}){
+        for(const auto mode:{ChargeMode::HoldLeft,ChargeMode::DedicatedKey,ChargeMode::LegacyChord}){
+            ChargeInput r({},mode);check(r.set_rules(rule,0),"neutral timing change");
+            auto begin=[&](Millis t){if(mode==ChargeMode::DedicatedKey)r.edge(E,true,t);else if(mode==ChargeMode::LegacyChord){r.edge(R,true,t);r.edge(L,true,t);}else r.edge(L,true,t);};
+            auto end=[&](Millis t){auto a=r.edge(mode==ChargeMode::DedicatedKey?E:L,false,t);if(mode==ChargeMode::LegacyChord)r.edge(R,false,t);return a;};
+            begin(10);check(!r.set_rules({},11),"timing frozen while held");
+            check(is(end(10+rule.minimum_ms-1),Cancel),"custom minimum early cancel");
+            begin(2000);check(is(end(2000+rule.minimum_ms),Cast),"custom minimum accepted");
+            begin(4000);auto full=end(4000+rule.full_ms);
+            check(is(full,Cast)&&full->charge_permille==1000,"custom full charge");
+            check(!r.set_rules(ChargeRules{700,200,250,false,140},6000),"invalid timing rejected");
+        }
+    }
     ChargeInput bad({100,200,0,false,140},ChargeMode::HoldLeft);
     check(!bad.configured(),"hold threshold >= min invalid");
     check(!bad.edge(L,true,0),"invalid fail closed");

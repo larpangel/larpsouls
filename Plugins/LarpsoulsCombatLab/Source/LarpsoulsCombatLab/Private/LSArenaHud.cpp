@@ -310,8 +310,11 @@ int32 ULSArenaHud::NativePaint(const FPaintArgs& Args, const FGeometry& Geometry
     {
         const auto* Boss=E.Actor.Get();
         if(!Boss||!Boss->ActorHasTag(TEXT("LSMiniBoss"))||E.Fill<=0||Boss->IsHidden())continue;
-        const float BW=FMath::Min(900.f*Unit,float(Size.X)*.72f), BH=29.f*Unit;
-        const float BL=(float(Size.X)-BW)*.5f, BT=float(Size.Y)-70.f*Unit;
+        const float Gap=16.f*Unit;
+        const float FreeLeft=Left+Width+Gap;
+        const float BW=FMath::Min(900.f*Unit,FMath::Max(120.f*Unit,float(Size.X)-FreeLeft-Gap)), BH=29.f*Unit;
+        const float BL=FMath::Clamp((float(Size.X)-BW)*.5f,FMath::Min(FreeLeft,float(Size.X)-BW-Gap),float(Size.X)-BW-Gap);
+        const float BT=43.f*Unit;
         Bar(BL,BT,BW,BH,E.Fill,10);
         const FSlateFontInfo Font=FCoreStyle::GetDefaultFontStyle("Bold",FMath::Max(11,FMath::RoundToInt(22*Unit)));
         const FString Name=TEXT("ASHEN WARDEN");

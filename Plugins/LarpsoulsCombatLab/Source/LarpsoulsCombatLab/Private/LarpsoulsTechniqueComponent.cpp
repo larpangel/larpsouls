@@ -141,6 +141,17 @@ bool ULarpsoulsTechniqueComponent::SetChargeInputMode(ELSChargeInputMode Mode)
     if(Action)HandleChargeIntent(*Action);
     return true;
 }
+bool ULarpsoulsTechniqueComponent::SetChargeTiming(int32 MinimumMS,int32 FullMS)
+{
+    if(!Runtime||MinimumMS<160||MinimumMS>600||FullMS<300||FullMS>1600||FullMS<MinimumMS+40||
+        Runtime->Clock.phase()!=Phase::Ready)return false;
+    if(MinimumMS==Tuning.MinimumChargeMS&&FullMS==Tuning.FullChargeMS)return true;
+    const ChargeRules Rules{MinimumMS,FullMS,Tuning.ParryTapMaximumMS,Tuning.bReleaseLeftOnly,Tuning.HoldChargeThresholdMS};
+    if(!Runtime->Input.set_rules(Rules,Runtime->Clock.now()))return false;
+    Tuning.MinimumChargeMS=MinimumMS;Tuning.FullChargeMS=FullMS;
+    UE_LOG(LogTemp,Log,TEXT("LSArena: charge timing minimum=%d full=%d ms"),MinimumMS,FullMS);
+    return true;
+}
 void ULarpsoulsTechniqueComponent::ResetChargeInputAfterFlush()
 {
     if(!Runtime)return;

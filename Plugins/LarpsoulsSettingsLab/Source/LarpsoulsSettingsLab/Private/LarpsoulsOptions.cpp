@@ -32,6 +32,8 @@ bool ULSOptionsLibrary::IsValidOptions(const FLSOptions& O)
         FMath::IsFinite(O.PlayerHudLength)&&O.PlayerHudLength>=.65f&&O.PlayerHudLength<=1.6f&&
         O.ParryWindowMS>=60&&O.ParryWindowMS<=400&&
         O.ParryStunMS>=200&&O.ParryStunMS<=2000&&
+        O.SkillMinimumChargeMS>=160&&O.SkillMinimumChargeMS<=600&&
+        O.SkillFullChargeMS>=300&&O.SkillFullChargeMS<=1600&&O.SkillFullChargeMS>=O.SkillMinimumChargeMS+40&&
         FMath::IsFinite(O.ParryFeedbackIntensity)&&O.ParryFeedbackIntensity>=0.f&&O.ParryFeedbackIntensity<=1.5f&&
         (O.ChargeInputMode==ELSChargeInputMode::DedicatedKey||O.ChargeInputMode==ELSChargeInputMode::HoldLMB||O.ChargeInputMode==ELSChargeInputMode::LegacyChord)&&
         (O.GraphicsProfile==ELSGraphicsProfile::Laptop||O.GraphicsProfile==ELSGraphicsProfile::Cinematic);

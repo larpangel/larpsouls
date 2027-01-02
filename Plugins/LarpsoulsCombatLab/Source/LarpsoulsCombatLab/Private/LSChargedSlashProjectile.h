@@ -22,7 +22,7 @@ public:
     FLSChargedSlashFlights(const FLSChargedSlashFlights&)=delete;
     FLSChargedSlashFlights& operator=(const FLSChargedSlashFlights&)=delete;
     bool Launch(UWorld* World,AActor* Owner,const FVector& PreviousBase,const FVector& PreviousTip,
-                const FVector& CurrentBase,const FVector& CurrentTip,const FVector& Aim,
+                const FVector& CurrentBase,const FVector& CurrentTip,const FVector& AimOrigin,const FVector& Aim,
                 UMaterialInterface* Material,float Damage,TSharedPtr<FLSChargedSlashLedger> Ledger,
                 FTargetFilter IsDamageable);
     void Tick(UWorld* World,float Dt,FTargetFilter IsDamageable,FTargetFilter IsAlive,FDamage Dispatch);

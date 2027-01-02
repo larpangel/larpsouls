@@ -46,6 +46,12 @@ public:
     bool charging()const noexcept{return charging_;}
     ChargeMode mode()const noexcept{return mode_;}
     bool held()const noexcept{return left_||right_||skill_;}
+    // Reconfigure only while the gesture is entirely neutral. Never change
+    // the meaning of an already-pressed button or an accepted action.
+    bool set_rules(ChargeRules rules,Millis now) noexcept {
+        if(!valid(mode_,rules)||now<0||now<last_time_||held()||charging_||pending_left_||lockout_)return false;
+        rules_=rules;configured_=true;last_time_=now;return true;
+    }
     int charge_permille(Millis now)const noexcept {
         if(!charging_||now<charge_start_)return 0;
         return strength(now-charge_start_);

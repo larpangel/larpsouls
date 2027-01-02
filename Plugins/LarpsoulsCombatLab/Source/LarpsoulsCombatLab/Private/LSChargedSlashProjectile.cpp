@@ -47,7 +47,7 @@ void FLSChargedSlashFlights::Clear()
     Flights.Reset();
 }
 bool FLSChargedSlashFlights::Launch(UWorld* W,AActor* Owner,const FVector& PreviousBase,const FVector& PreviousTip,
-    const FVector& CurrentBase,const FVector& CurrentTip,const FVector& Aim,UMaterialInterface* Material,
+    const FVector& CurrentBase,const FVector& CurrentTip,const FVector& AimOrigin,const FVector& Aim,UMaterialInterface* Material,
     float Damage,TSharedPtr<FLSChargedSlashLedger> Ledger,FTargetFilter IsDamageable)
 {
     using namespace LSChargedSlash;
@@ -59,13 +59,13 @@ bool FLSChargedSlashFlights::Launch(UWorld* W,AActor* Owner,const FVector& Previ
     FFlight F;
     F.Owner=Owner;F.Direction=ToUE(Basis.direction);F.Span=ToUE(Basis.span);
     F.Damage=Damage;F.Ledger=MoveTemp(Ledger);
-    // Start very near the measured blade midpoint, ahead of the body. Do not
-    // emit behind the avatar or launch from inside/past a wall.
+    // Spawn exactly on the optical crosshair ray, at the blade's projected
+    // depth in front of the pawn. No sideways or vertical parallax in TPP.
     const FVector Body=Owner->GetActorLocation();
     const FVector Mid=(CurrentBase+CurrentTip)*.5;
-    const double Forward=FMath::Clamp(FVector::DotProduct(Mid-Body,F.Direction),25.,110.);
-    const double Height=FMath::Clamp(Mid.Z-Body.Z,-15.,65.);
-    F.Center=Body+F.Direction*Forward+FVector::UpVector*Height;
+    if(AimOrigin.ContainsNaN())return false;
+    F.Center=ToUE(S::spawn_center(ToMath(AimOrigin),ToMath(F.Direction),ToMath(Body),ToMath(Mid)));
+    if(F.Center.ContainsNaN())return false;
     FCollisionQueryParams Sight(SCENE_QUERY_STAT(LSChargedSlashSpawn),false,Owner);
     Sight.bFindInitialOverlaps=true;
     IgnoreTargets(W,Sight,IsDamageable);

@@ -52,6 +52,10 @@ struct FLSOptions
     UPROPERTY(EditAnywhere, BlueprintReadWrite, Category="Experimental")
     int32 ParryStunMS = 850;
     UPROPERTY(EditAnywhere, BlueprintReadWrite, Category="Experimental")
+    int32 SkillMinimumChargeMS = 250;
+    UPROPERTY(EditAnywhere, BlueprintReadWrite, Category="Experimental")
+    int32 SkillFullChargeMS = 750;
+    UPROPERTY(EditAnywhere, BlueprintReadWrite, Category="Experimental")
     float ParryFeedbackIntensity = 1.f;
     UPROPERTY(EditAnywhere, BlueprintReadWrite, Category="Combat Controls")
     ELSChargeInputMode ChargeInputMode=ELSChargeInputMode::HoldLMB;

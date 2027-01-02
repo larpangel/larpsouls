@@ -310,8 +310,11 @@ bool ULSArenaBridge::Attach(APlayerController* PC,ACharacter* C)
     Controller=PC;Pawn=C;Input=EIC;LocalInput=Sub;
     State.Reset(new FLSArenaRuntime());
     State->BaseSpeed=C->GetCharacterMovement()->MaxWalkSpeed;
-    State->ChargeMode=ULSOptionsLibrary::LoadOptions().ChargeInputMode;
+    const auto Options=ULSOptionsLibrary::LoadOptions();
+    State->ChargeMode=Options.ChargeInputMode;
     Technique=NewObject<ULarpsoulsTechniqueComponent>(C);
+    Technique->Tuning.MinimumChargeMS=Options.SkillMinimumChargeMS;
+    Technique->Tuning.FullChargeMS=Options.SkillFullChargeMS;
     C->AddInstanceComponent(Technique);
     Technique->RegisterComponent();
     if(!Technique->IsRegistered()||!Technique->EnableExperiment()){Detach();return false;}
@@ -602,7 +605,11 @@ void ULSArenaBridge::Tick(float DeltaTime)
         // Apply saved controls only back in game. Rebuild boolean mappings
         // with held-key suppression, then drop all old/UI edges and wait
         // for the three action keys to be neutral before accepting presses.
-        const auto Mode=ULSOptionsLibrary::LoadOptions().ChargeInputMode;
+        const auto Saved=ULSOptionsLibrary::LoadOptions();
+        const auto Mode=Saved.ChargeInputMode;
+        if(State->Mouse.IsEmpty()&&!State->bCharging&&!PC->IsInputKeyDown(EKeys::LeftMouseButton)&&
+            !PC->IsInputKeyDown(EKeys::RightMouseButton)&&!PC->IsInputKeyDown(EKeys::E))
+            Technique->SetChargeTiming(Saved.SkillMinimumChargeMS,Saved.SkillFullChargeMS);
         const bool Changed=Mode!=State->ChargeMode&&Technique->SetChargeInputMode(Mode);
         if(Changed)
         {
@@ -1063,9 +1070,15 @@ void ULSArenaBridge::UpdateSlash(float DeltaTime)
     if(State->bSkillSwing&&!State->bProjectileLaunched&&State->SkillLedger&&PreviousNormalized<=EmitAt&&Normalized>=EmitAt)
     {
         State->bProjectileLaunched=true;
+        FVector AimOrigin,Aim;FRotator AimRotation;
+        int32 ViewW=0,ViewH=0;Controller->GetViewportSize(ViewW,ViewH);
+        if(ViewW<=0||ViewH<=0||!Controller->DeprojectScreenPositionToWorld(ViewW*.5f,ViewH*.5f,AimOrigin,Aim))
+        {
+            Controller->GetPlayerViewPoint(AimOrigin,AimRotation);Aim=AimRotation.Vector();
+        }
         if(State->SlashFlights.Launch(GetWorld(),Pawn.Get(),A.TransformPosition(State->BladeBaseLocal),
             A.TransformPosition(State->BladeTipLocal),B.TransformPosition(State->BladeBaseLocal),
-            B.TransformPosition(State->BladeTipLocal),Controller->GetControlRotation().Vector(),
+            B.TransformPosition(State->BladeTipLocal),AimOrigin,Aim,
             S->TrailMaterial.LoadSynchronous(),S->SkillDamage,State->SkillLedger,BladeDamageable))
             Hint(TEXT("Charged slash released"),FColor::Cyan);
     }
