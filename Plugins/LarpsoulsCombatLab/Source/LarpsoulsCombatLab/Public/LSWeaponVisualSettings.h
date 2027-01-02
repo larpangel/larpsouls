@@ -42,6 +42,16 @@ public:
     UPROPERTY(Config,EditAnywhere,Category="Combat",meta=(ClampMin="1",ClampMax="15")) float BladeSweepRadius=5.f;
     // Absolute native v5 graph; unavailable assets fall back atomically to v4.
     UPROPERTY(Config,EditAnywhere,Category="Animation") bool bUseSwordV5=true;
+    // Prefer the authored, locally retargeted sword pack; never publish its binaries.
+    UPROPERTY(Config,EditAnywhere,Category="Authored Sword") bool bPreferAuthoredSword=true;
+    UPROPERTY(Config,EditAnywhere,Category="Authored Sword") FString AuthoredIdle=TEXT("GS_Idle");
+    UPROPERTY(Config,EditAnywhere,Category="Authored Sword") FString AuthoredNormal=TEXT("GS_Attack_A_Fast");
+    UPROPERTY(Config,EditAnywhere,Category="Authored Sword") FString AuthoredSkill=TEXT("GS_Attack_A_Med");
+    UPROPERTY(Config,EditAnywhere,Category="Authored Sword") FString AuthoredCharge=TEXT("GS_Attack_A_Med");
+    UPROPERTY(Config,EditAnywhere,Category="Authored Sword",meta=(ClampMin="0",ClampMax="2")) float AuthoredChargeHoldSeconds=.16f;
+    UPROPERTY(Config,EditAnywhere,Category="Authored Sword",meta=(ClampMin="0",ClampMax="1")) float AuthoredNormalOpen=.21f;
+    UPROPERTY(Config,EditAnywhere,Category="Authored Sword",meta=(ClampMin="0",ClampMax="1")) float AuthoredNormalClose=.36f;
+    UPROPERTY(Config,EditAnywhere,Category="Authored Sword",meta=(ClampMin="0.4",ClampMax="2")) float AuthoredSkillSeconds=.98f;
     UPROPERTY(Config,EditAnywhere,Category="Combat") FVector BladeBaseLocal=FVector(0,0,13);
     UPROPERTY(Config,EditAnywhere,Category="Combat") FVector BladeTipLocal=FVector(0,0,90);
     UPROPERTY(Config,EditAnywhere,Category="Combat",meta=(ClampMin="0",ClampMax="1")) float NormalActiveOpen=.34f;

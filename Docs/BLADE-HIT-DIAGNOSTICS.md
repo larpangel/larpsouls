@@ -118,3 +118,22 @@ Native UE compilation and real gameplay acceptance remain pending in
 this source handoff. Diagnostics are UE-only; no portable algorithm has
 been altered. Source comparison preserves the gameplay sweep inputs,
 active clipping, radius, damage values and ordered obstruction channels.
+
+## Observed dummy rejection and targeted repair (v6)
+
+Angel reproduced the dummy miss in the authored-animation standalone arena.
+A moving normal attack at 60 FPS reported 113 raw candidates, all rejected as
+`unknownClass`, with `target=BP_Combat_Dummy_C_1 class=BP_Combat_Dummy_C`.
+A planted charged attack similarly reported 36 candidates and zero dispatches.
+The actual target asset describes a physics-based test dummy implementing
+`BPI_Damageable` and reacting to hits by impulse and particle feedback; it
+has no health pool. This was a target eligibility bug, not a missing sweep.
+
+The repaired allowlist includes the exact practice dummy class. Unlike the
+health-bearing enemy/box cases, a valid non-destroying healthless dummy is
+eligible only if it implements the verified `BPI_Damageable_C` interface.
+The existing four-parameter reflection check, per-swing actor deduplication,
+world obstruction checks and health checks for enemies/boxes remain intact.
+A dummy's `hpBefore/After=n/a` is expected, not proof of damage or failure;
+its intended hit feedback is a physical impulse/particle burst. Test real
+feedback and exactly one accepted dispatch per swing before calling it fixed.

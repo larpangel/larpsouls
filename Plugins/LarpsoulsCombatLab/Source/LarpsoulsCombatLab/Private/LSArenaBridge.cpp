@@ -80,6 +80,24 @@ bool HasClass(AActor* C,const TCHAR* Name)
     for(const UClass* K=C->GetClass();K;K=K->GetSuperClass())if(K->GetName()==Name)return true;
     return false;
 }
+// The stock physics practice dummy implements BPI_Damageable but intentionally
+// has no health pool. Health-required enemies and boxes still fail closed.
+bool BladeDamageable(AActor* T)
+{
+    return HasClass(T,TEXT("BP_CombatEnemy_C"))||HasClass(T,TEXT("BP_Combat_DamageableBox_C"))||HasClass(T,TEXT("BP_Combat_Dummy_C"));
+}
+bool BladeTargetAlive(AActor* T)
+{
+    if(!IsValid(T)||T->IsActorBeingDestroyed())return false;
+    if(HasClass(T,TEXT("BP_Combat_Dummy_C"))&&!Property(T,TEXT("currenthp")))
+    {
+        for(const UClass* C=T->GetClass();C;C=C->GetSuperClass())
+            for(const auto& I:C->Interfaces)
+                if(I.Class&&I.Class->GetName()==TEXT("BPI_Damageable_C"))return true;
+        return false;
+    }
+    return Living(T);
+}
 void Hint(const FString& Text,FColor Color=FColor::Silver)
 {
     if(GEngine)GEngine->AddOnScreenDebugMessage(0x4C530001,1.5f,Color,Text);
@@ -302,7 +320,7 @@ bool ULSArenaBridge::Attach(APlayerController* PC,ACharacter* C)
         auto* Mesh=C->GetMesh();State->PreviousAnimClass=Mesh->GetAnimClass();
         Mesh->SetAnimInstanceClass(ULSSwordAnimInstance::StaticClass());
         if(auto* A=Cast<ULSSwordAnimInstance>(Mesh->GetAnimInstance());A&&A->IsReady())
-        {State->bSwordV5=true;UE_LOG(LogTemp,Log,TEXT("LSArena: v5 sword locomotion active"));}
+        {State->bSwordV5=true;UE_LOG(LogTemp,Log,TEXT("LSArena: %s sword locomotion active"),A->IsAuthored()?TEXT("authored"):TEXT("v5 fallback"));}
         else {Mesh->SetAnimInstanceClass(State->PreviousAnimClass.Get());State->PreviousAnimClass.Reset();UE_LOG(LogTemp,Warning,TEXT("LSArena: v5 cutover failed; retaining v4"));}
     }
     PostActorTickHandle=FWorldDelegates::OnWorldPostActorTick.AddUObject(this,&ULSArenaBridge::SampleSlashAfterActors);
@@ -548,10 +566,12 @@ bool ULSArenaBridge::StartSlash(bool bSkill,float Fraction)
     {Hint(TEXT("Sword animation not available"));return false;}
     // The skill window follows the accepted Technique clock; the normal window
     // remains author-tunable. Normalize once per swing to the actual montage.
-    const float Duration=FMath::Max(.1f,bSkill?S->SkillSwingSeconds:S->NormalSwingSeconds);
+    const auto* SwordAnim=Cast<ULSSwordAnimInstance>(Anim);
+    const bool bAuthored=State->bSwordV5&&SwordAnim&&SwordAnim->IsAuthored();
+    const float Duration=FMath::Max(.1f,bSkill?(bAuthored?S->AuthoredSkillSeconds:S->SkillSwingSeconds):S->NormalSwingSeconds);
     if(!FMath::IsFinite(Duration)||(bSkill&&!Technique)||!FMath::IsFinite(S->BladeSweepRadius))return false;
-    const double Open=bSkill?Technique->Tuning.WindupMS/(Duration*1000.):S->NormalActiveOpen;
-    const double Close=bSkill?(static_cast<double>(Technique->Tuning.WindupMS)+Technique->Tuning.ActiveMS)/(Duration*1000.):S->NormalActiveClose;
+    const double Open=bSkill?Technique->Tuning.WindupMS/(Duration*1000.):(bAuthored?S->AuthoredNormalOpen:S->NormalActiveOpen);
+    const double Close=bSkill?(static_cast<double>(Technique->Tuning.WindupMS)+Technique->Tuning.ActiveMS)/(Duration*1000.):(bAuthored?S->AuthoredNormalClose:S->NormalActiveClose);
     if(!FMath::IsFinite(Open)||!FMath::IsFinite(Close)||Open<0.||Close>1.||Open>=Close||
        S->BladeBaseLocal.ContainsNaN()||S->BladeTipLocal.ContainsNaN()||S->BladeBaseLocal.Equals(S->BladeTipLocal))return false;
     StopGuard();
@@ -607,7 +627,7 @@ void ULSArenaBridge::StopSlash()
             AActor* Candidate=*It;
             if(!IsValid(Candidate)||Candidate==Pawn.Get()||FVector::Dist(Candidate->GetActorLocation(),Pawn->GetActorLocation())>350.)continue;
             const FString Class=Candidate->GetClass()->GetName();
-            if(!HasClass(Candidate,TEXT("BP_CombatEnemy_C"))&&!HasClass(Candidate,TEXT("BP_Combat_DamageableBox_C"))&&
+            if(!BladeDamageable(Candidate)&&
                !Class.Contains(TEXT("Damageable"))&&!Candidate->GetName().Contains(TEXT("Damageable")))continue;
             ++Reported;
             TArray<UPrimitiveComponent*> Components;Candidate->GetComponents<UPrimitiveComponent>(Components);
@@ -634,8 +654,8 @@ void ULSArenaBridge::StopSlash()
 namespace {
 bool ApplySwordDamage(AActor* Target,AActor* Causer,float Damage,const FVector& Location,const FVector& Impulse)
 {
-    if(!IsValid(Target)||!IsValid(Causer)||Target==Causer||!Living(Target))return false;
-    if(!HasClass(Target,TEXT("BP_CombatEnemy_C"))&&!HasClass(Target,TEXT("BP_Combat_DamageableBox_C")))return false;
+    if(!IsValid(Target)||!IsValid(Causer)||Target==Causer||!BladeTargetAlive(Target))return false;
+    if(!BladeDamageable(Target))return false;
     UFunction* F=nullptr;
     for(TFieldIterator<UFunction> It(Target->GetClass());It;++It)
         if(Canonical(It->GetName())==TEXT("applydamage")&&It->NumParms==4){F=*It;break;}
@@ -778,10 +798,7 @@ void ULSArenaBridge::UpdateSlash(float DeltaTime)
     Objects.AddObjectTypesToQuery(ECC_Pawn);Objects.AddObjectTypesToQuery(ECC_WorldDynamic);Objects.AddObjectTypesToQuery(ECC_PhysicsBody);
     const auto Sphere=FCollisionShape::MakeSphere(State->SweepRadius);
     TArray<FHitResult> Hits;
-    auto Damageable=[](AActor* T)
-    {
-        return HasClass(T,TEXT("BP_CombatEnemy_C"))||HasClass(T,TEXT("BP_Combat_DamageableBox_C"));
-    };
+
     FCollisionQueryParams Sight(SCENE_QUERY_STAT(LSSwordSight),false,Pawn.Get());
     Sight.AddIgnoredComponent(Sword.Get());
     // Damageable combat actors may all be cut by the same swing, and must
@@ -789,7 +806,7 @@ void ULSArenaBridge::UpdateSlash(float DeltaTime)
     // The stock arena is small; gather them once per active frame, not per
     // subdivision or candidate. Other scene geometry remains in the trace.
     for(TActorIterator<AActor> It(GetWorld());It;++It)
-        if(Damageable(*It))Sight.AddIgnoredActor(*It);
+        if(BladeDamageable(*It))Sight.AddIgnoredActor(*It);
     auto Obstructed=[&](const FVector& From,const FVector& To,FString& Detail)
     {
         FHitResult Block;
@@ -864,8 +881,8 @@ void ULSArenaBridge::UpdateSlash(float DeltaTime)
             if(!IsValid(T)){Diag.Note(EBladeDiagReason::Invalid,Hit,SamplePos,Point);continue;}
             if(T==Pawn.Get()){Diag.Note(EBladeDiagReason::Self,Hit,SamplePos,Point);continue;}
             if(State->HitActors.Contains(T)){Diag.Note(EBladeDiagReason::Dedup,Hit,SamplePos,Point);continue;}
-            if(!Damageable(T)){Diag.Note(EBladeDiagReason::UnknownClass,Hit,SamplePos,Point);continue;}
-            if(!Living(T))
+            if(!BladeDamageable(T)){Diag.Note(EBladeDiagReason::UnknownClass,Hit,SamplePos,Point);continue;}
+            if(!BladeTargetAlive(T))
             {
                 if(Diag.Mode)Diag.Note(BladeHP(T).IsSet()?EBladeDiagReason::Dead:EBladeDiagReason::MissingHP,Hit,SamplePos,Point);
                 continue;

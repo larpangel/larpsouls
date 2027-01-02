@@ -15,7 +15,8 @@ class LARPSOULSCOMBATLAB_API ULSSwordAnimInstance : public UAnimInstance
 public:
     static bool Preflight(USkeletalMeshComponent* Mesh);
     static const FName SwordSlot;
-    bool IsReady() const { return Sequences.Num()==29; }
+    bool IsAuthored() const { return Sequences.Num()==13; }
+    bool IsReady() const { return IsAuthored()||Sequences.Num()==29; }
     UAnimSequence* AttackClip(bool bSkill) const;
     void SetCombatVisualState(bool bSprint,bool bCharge,bool bAttack);
     virtual void NativeInitializeAnimation() override;
