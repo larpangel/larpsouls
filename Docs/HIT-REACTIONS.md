@@ -10,3 +10,9 @@ never changed. Full ragdoll, death, attack/evade/control flags, hitmontages and
 perfect-parry stagger timer are untouched. If the stock landing reset wins
 first, the native adapter simply relinquishes the reaction. Fallback stock
 enemies and armed enemies both participate; no asset modifications.
+
+Perfect parry: confirmed zero-damage armed-enemy contact starts a distinct
+upper-body half-weight reaction, without damage or capsule movement. The
+visual fade snapshots the existing configurable parry stun duration; ordinary
+hits during that stagger do not shorten it. Death/full ragdoll and airborne
+reset safeguards remain. No new sword-on-sword contact behavior.

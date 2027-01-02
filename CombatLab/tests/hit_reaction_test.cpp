@@ -20,5 +20,19 @@ int main(){
     assert(!t.update(3,4,true,true,.5,180).apply); // no delayed fake hit
     t.update(4,3,true,false,.5f,180);t.update(4.1,2,true,false,.5f,180);
     assert(!t.update(4.19,2,true,true,.3f,180).reset);assert(t.update(4.29,2,true,true,.1f,180).reset);
+    Recovery p;
+    p.update(1,5,false,true,0,180);
+    p.begin_parry(2,5,850,.5f);
+    assert(p.update(2.1,5,true,true,.5f,60).blend==.5f);
+    assert(p.update(2.2,4,true,true,.5f,60).blend==.5f); // hit must not cut parry short
+    assert(!p.update(2.7,4,true,true,.5f,60).reset);
+    assert(p.update(2.86,4,true,true,.5f,60).reset);
+    assert(!p.parry);
+    p.begin_parry(3,4,850,.5f);
+    assert(!p.update(3.1,0,true,true,.5f,60).apply);
+    assert(!p.parry);
+    p.begin_parry(4,4,200,.5f);
+    assert(!p.update(4.21,4,true,false,.5f,60).reset);
+    assert(p.update(4.22,4,true,true,0.f,60).reset);
     std::puts("HIT_REACTION_TEST_PASS");
 }

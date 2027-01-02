@@ -53,6 +53,51 @@ bool Partial(USkeletalMeshComponent* Mesh,float& Weight)
     return Any;
 }
 }
+void FLSHitReactionTracker::BeginParry(ACharacter* Enemy,double Now,int32 Milliseconds)
+{
+    if(!IsValid(Enemy)||!LSReaction::IsStock(Enemy)||Enemy->IsActorBeingDestroyed())return;
+    const double Health=LSReaction::HP(Enemy);
+    auto* Mesh=Enemy->GetMesh();auto* Move=Enemy->GetCharacterMovement();
+    if(!(Health>0.)||!Mesh||!Move||!Move->IsMovingOnGround())return;
+    auto* Asset=Mesh->GetPhysicsAsset();
+    auto* Pelvis=Mesh->GetBodyInstance(TEXT("pelvis"));
+    if(!Asset||!Pelvis||Pelvis->IsInstanceSimulatingPhysics())return;
+    // Do not take control from a full/custom ragdoll or assume a different skeleton.
+    float Existing=0.f;
+    const bool WasPartial=LSReaction::Partial(Mesh,Existing);
+    TArray<FName> UpperBodies;
+    for(const auto& SetupPtr:Asset->SkeletalBodySetups)
+    {
+        auto* Setup=SetupPtr.Get();
+        if(!Setup)continue;
+        auto* Body=Mesh->GetBodyInstance(Setup->BoneName);
+        if(!Body)continue;
+        if(Body->IsInstanceSimulatingPhysics()&&!WasPartial)return;
+        if(Setup->PhysicsType!=PhysType_Default)continue;
+        for(FName Bone=Setup->BoneName;!Bone.IsNone();Bone=Mesh->GetParentBone(Bone))
+            if(Bone==TEXT("spine_01")){UpperBodies.Add(Setup->BoneName);break;}
+    }
+    if(UpperBodies.IsEmpty())return;
+    // Reuse the stock half-weight physical reaction, without applying damage,
+    // launching the actor, or simulating the pelvis/legs.
+    for(const FName Bone:UpperBodies)Mesh->SetBodySimulatePhysics(Bone,true);
+    Mesh->SetAllBodiesPhysicsBlendWeight(.5f,true);
+    float Weight=0.f;
+    if(!LSReaction::Partial(Mesh,Weight))
+    {
+        if(!WasPartial)
+        {
+            for(const FName Bone:UpperBodies)Mesh->SetBodySimulatePhysics(Bone,false);
+            Mesh->SetAllBodiesPhysicsBlendWeight(0.f,true);
+        }
+        return;
+    }
+    if(auto* Chest=Mesh->GetBodyInstance(TEXT("spine_03"));Chest&&Chest->IsInstanceSimulatingPhysics())
+        Mesh->AddImpulse(-Enemy->GetActorForwardVector()*75.f+FVector(0,0,25.f),TEXT("spine_03"),true);
+    Reactions.FindOrAdd(TWeakObjectPtr<ACharacter>(Enemy)).begin_parry(Now,Health,Milliseconds,Weight);
+    UE_LOG(LogLSHitReaction,Log,TEXT("%s perfect-parry partial stagger %d ms"),*Enemy->GetName(),Milliseconds);
+}
+
 void FLSHitReactionTracker::Update(UWorld* World,double Now,int32 Milliseconds)
 {
     for(TActorIterator<ACharacter> It(World);It;++It)

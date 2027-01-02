@@ -10,6 +10,7 @@ class FLSHitReactionTracker
 {
 public:
     void Update(UWorld* World,double Now,int32 Milliseconds);
+    void BeginParry(ACharacter* Enemy,double Now,int32 Milliseconds);
 private:
     TMap<TWeakObjectPtr<ACharacter>,larpsouls::reaction::Recovery> Reactions;
 };

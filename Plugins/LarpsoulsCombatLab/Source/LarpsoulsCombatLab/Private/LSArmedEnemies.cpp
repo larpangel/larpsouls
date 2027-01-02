@@ -321,7 +321,7 @@ FTransform Grip(const FLSArmedBot& B,const ULSWeaponVisualSettings* S)
 }
 
 void Sample(FLSArmedBot& B,ACharacter* Player,const FDamageCall& Call,const larpsouls::enemy::Rules& R,
-            const ULSWeaponVisualSettings* S,double Now,float Damage)
+            const ULSWeaponVisualSettings* S,double Now,float Damage,FLSHitReactionTracker* Reactions)
 {
     auto* Enemy=B.Pawn.Get();
     auto* W=Enemy->GetWorld();
@@ -399,6 +399,7 @@ void Sample(FLSArmedBot& B,ACharacter* Player,const FDamageCall& Call,const larp
             if (Factor==0.f)
             {
                 Finish(B,R,Now,true);
+                if(Reactions)Reactions->BeginParry(Enemy,Now,FMath::Clamp(ULSOptionsLibrary::LoadOptions().ParryStunMS,200,2000));
                 return;
             }
             if (Factor>0.f && Factor<=1.f && IsValid(Player))
@@ -444,7 +445,7 @@ bool StartStrike(FLSArmedBot& B,ACharacter* Player,const larpsouls::enemy::Rules
 }
 
 void Think(FLSArmedBot& B,ACharacter* Player,const FDamageCall& Call,const larpsouls::enemy::Rules& R,
-           const ULSWeaponVisualSettings* S,double Now,float Dt,float Damage)
+           const ULSWeaponVisualSettings* S,double Now,float Dt,float Damage,FLSHitReactionTracker* Reactions)
 {
     auto* P=B.Pawn.Get();
     auto* AI=B.AI.Get();
@@ -461,7 +462,7 @@ void Think(FLSArmedBot& B,ACharacter* Player,const FDamageCall& Call,const larps
     }
     if (B.Duel.running)
     {
-        Sample(B,Player,Call,R,S,Now,Damage);
+        Sample(B,Player,Call,R,S,Now,Damage,Reactions);
         return;
     }
     if(B.ChargeUntil>=0.)
@@ -614,6 +615,6 @@ void ULSArmedEnemies::AfterActors(UWorld* World,ELevelTick TickType,float DeltaS
         }
         // Recheck the target after each synchronous Blueprint damage callback.
         const bool Live=Eligible && LSArmed::Alive(Player,TEXT("BP_CombatCharacter_C"));
-        LSArmed::Think(B,Live?Player:nullptr,Call,R,S,Now,DeltaSeconds,Damage);
+        LSArmed::Think(B,Live?Player:nullptr,Call,R,S,Now,DeltaSeconds,Damage,HitReactions.Get());
     }
 }
