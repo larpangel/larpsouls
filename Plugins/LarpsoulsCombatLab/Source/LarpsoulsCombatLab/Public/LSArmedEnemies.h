@@ -36,6 +36,7 @@ public:
     bool CommitSteel(class ACharacter* Player,const struct FLSSteelImpact& Hit,double PlayerPhase);
     bool IsBladeBindActive(const ACharacter* Player) const;
     bool ConsumeBladeBindEdge(ACharacter* Player,bool bDown);
+    bool PollBladeBindEscape(ACharacter* Player);
     bool GetBladeBindStatus(const ACharacter* Player,int32& PlayerPresses,int32& EnemyPresses,float& Seconds) const;
     void CancelBladeBind(const ACharacter* Player);
 private:
@@ -43,7 +44,7 @@ private:
     TArray<TSharedPtr<FLSArmedBot>> Bots;
     TSharedPtr<FLSBladeBindState> BladeBind;
     void AdvanceBladeBind(ACharacter* Player,double Now);
-    void FinishBladeBind(bool bCancelled);
+    void FinishBladeBind(bool bCancelled,bool bEscaped=false);
     TSharedPtr<FLSHitReactionTracker> HitReactions;
     FDelegateHandle TickHandle;
     double NextScan = 0;

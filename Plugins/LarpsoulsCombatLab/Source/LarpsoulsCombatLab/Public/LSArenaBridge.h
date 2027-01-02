@@ -39,6 +39,7 @@ public:
     // Call exactly once for a validated incoming sword contact, before damage.
     float ResolveIncomingSword(AActor* Attacker,AActor* Defender,const FVector& ContactPoint);
     uint64 VisibleSlash(const ACharacter* Player) const;
+    void ShowCutFeedback(bool bIncoming,const TCHAR* Grade,float Scale,float Damage,float Coverage);
 private:
     bool Attach(APlayerController* PC,ACharacter* Character);
     void Detach();

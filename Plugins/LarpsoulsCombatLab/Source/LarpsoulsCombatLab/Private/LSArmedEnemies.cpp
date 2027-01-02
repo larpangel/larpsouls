@@ -10,6 +10,7 @@
 #include "larpsouls/enemy_reflex.hpp"
 #include "larpsouls/tapered_steel.hpp"
 #include "larpsouls/blade_bind.hpp"
+#include "LSGameplayCut.h"
 #include "HAL/IConsoleManager.h"
 #include "larpsouls/arena_boss.hpp"
 #include "LarpsoulsOptions.h"
@@ -73,6 +74,7 @@ struct FLSArmedBot
 struct FLSBladeBindState
 {
     larpsouls::combat::bind::Contest Contest;
+    larpsouls::combat::bind::EscapeKeys Escape;
     TWeakPtr<FLSArmedBot> Bot;
     TWeakObjectPtr<ACharacter> Player;
     TWeakObjectPtr<ULSSwordAnimInstance> PlayerGraph,EnemyGraph;
@@ -85,6 +87,13 @@ struct FLSBladeBindState
 
 namespace LSArmed
 {
+uint16 BindMovementMask(const APlayerController* PC)
+{
+    if(!PC)return 0;
+    const FKey Keys[]={EKeys::W,EKeys::A,EKeys::S,EKeys::D,EKeys::Up,EKeys::Left,EKeys::Down,EKeys::Right,EKeys::LeftShift};
+    uint16 Mask=0;for(int32 I=0;I<int32(UE_ARRAY_COUNT(Keys));++I)if(PC->IsInputKeyDown(Keys[I]))Mask|=uint16(1u<<I);
+    return Mask;
+}
 using namespace larpsouls::enemy;
 static TAutoConsoleVariable<int32> Taper(TEXT("ls.TaperedSteel"),1,
     TEXT("1 uses the test sword diamond profile on steel contacts, 0 uses round blades."));
@@ -441,8 +450,12 @@ void Sample(FLSArmedBot& B,ACharacter* Player,const FDamageCall& Call,const larp
             }
             if (Factor>0.f && Factor<=1.f && IsValid(Player))
             {
-                Call.Amount->SetFloatingPointPropertyValue(Call.Amount->ContainerPtrToValuePtr<void>(Addr),Damage*Factor*B.ActiveDamageScale);
+                const auto Cut=LSRateCut(Player,Base,Tip,B.ActiveSweepRadius);
+                const float Scale=LSCutMultiplier(Cut);
+                const float Applied=Damage*Factor*B.ActiveDamageScale*Scale;
+                Call.Amount->SetFloatingPointPropertyValue(Call.Amount->ContainerPtrToValuePtr<void>(Addr),Applied);
                 Player->ProcessEvent(Call.Fn,Addr);
+                Bridge->ShowCutFeedback(true,LSCutLabel(Cut.grade),Scale,Applied,float(Cut.coverage));
             }
             return;
         }
@@ -942,13 +955,15 @@ bool ULSArmedEnemies::CommitSteel(ACharacter* Player,const FLSSteelImpact& Hit,d
         const float Rate=FMath::Clamp(LSArmed::BindEnemyCPS.GetValueOnGameThread(),1.f,8.5f)+(B.bBoss?1.5f:0.f);
         const auto* PC=Cast<APlayerController>(Player->GetController());
         auto Match=MakeShared<FLSBladeBindState>();
-        if(PC&&Match->Contest.start(Now,Seconds,Rate,B.Duel.serial,PC->IsInputKeyDown(EKeys::LeftMouseButton)))
+        if(PC&&Match->Contest.start(Now,Seconds,Rate,B.Duel.serial,PC->IsInputKeyDown(EKeys::LeftMouseButton),
+            FMath::Clamp(double(GetWorld()->GetDeltaSeconds()),0.,.075)))
         {
             PG->BeginSteelContact(Hit.HandA,Hit.Normal,Seconds+.12f,0.f,PlayerPhase,true);
             EG->BeginSteelContact(Hit.HandB,-Hit.Normal,Seconds+.12f,0.f,Hit.EnemyPhase,true);
             if(PG->IsSteelBindPoseActive()&&EG->IsSteelBindPoseActive())
             {
                 Match->Bot=Bot;Match->Player=Player;Match->PlayerGraph=PG;Match->EnemyGraph=EG;
+                Match->Escape.reset(LSArmed::BindMovementMask(PC));
                 Match->PlayerStart=Player->GetActorLocation();Match->EnemyStart=P->GetActorLocation();
                 Match->Normal=Hit.Normal;
                 Match->Direction=(Match->EnemyStart-Match->PlayerStart).GetSafeNormal2D();
@@ -999,6 +1014,14 @@ bool ULSArmedEnemies::ConsumeBladeBindEdge(ACharacter* Player,bool bDown)
     BladeBind->Contest.edge(bDown,GetWorld()->GetTimeSeconds());
     return true; // both edges are consumed; never also trigger a slash
 }
+bool ULSArmedEnemies::PollBladeBindEscape(ACharacter* Player)
+{
+    if(!IsBladeBindActive(Player))return false;
+    const auto* PC=Cast<APlayerController>(Player->GetController());
+    if(PC&&BladeBind->Escape.update(LSArmed::BindMovementMask(PC)))
+    {FinishBladeBind(true,true);return true;}
+    return false;
+}
 bool ULSArmedEnemies::GetBladeBindStatus(const ACharacter* Player,int32& PlayerPresses,int32& EnemyPresses,float& Seconds) const
 {
     if(!IsBladeBindActive(Player))return false;
@@ -1026,6 +1049,7 @@ void ULSArmedEnemies::AdvanceBladeBind(ACharacter* Player,double Now)
         FVector::DistSquared(Player->GetActorLocation(),Match->PlayerStart)>225.||
         FVector::DistSquared(P->GetActorLocation(),Match->EnemyStart)>225.)
     {FinishBladeBind(true);return;}
+    if(PollBladeBindEscape(Player))return;
     Match->Contest.update(Now);
     if(Match->Contest.result!=larpsouls::combat::bind::Result::Running)
     {FinishBladeBind(false);return;}
@@ -1047,7 +1071,7 @@ void ULSArmedEnemies::AdvanceBladeBind(ACharacter* Player,double Now)
     }
     else Match->BadSince=-1.;
 }
-void ULSArmedEnemies::FinishBladeBind(bool bCancelled)
+void ULSArmedEnemies::FinishBladeBind(bool bCancelled,bool bEscaped)
 {
     if(!BladeBind)return;
     auto Match=MoveTemp(BladeBind);
@@ -1061,17 +1085,17 @@ void ULSArmedEnemies::FinishBladeBind(bool bCancelled)
         Player->GetCharacterMovement()->MaxWalkSpeed=Match->PreviousWalkSpeed;
     if(auto* PG=Match->PlayerGraph.Get())
     {
-        if(bCancelled)PG->CancelSteelContact();
+        if(bCancelled&&!bEscaped)PG->CancelSteelContact();
         else PG->EndSteelBind(Match->Normal,PlayerLost?8.f:3.f);
     }
     if(auto* EG=Match->EnemyGraph.Get())
     {
-        if(bCancelled)EG->CancelSteelContact();
+        if(bCancelled&&!bEscaped)EG->CancelSteelContact();
         else EG->EndSteelBind(-Match->Normal,PlayerWon?8.f:3.f);
     }
     if(const auto Bot=Match->Bot.Pin())
     {
-        Bot->SteelUntil=Now+(PlayerWon?.75:.16);
+        Bot->SteelUntil=Now+(bEscaped?.35:PlayerWon?.75:.16);
         if(PlayerWon)
         {
             Bot->Duel.ready_at=FMath::Max(Bot->Duel.ready_at,Now+.75);
@@ -1081,8 +1105,11 @@ void ULSArmedEnemies::FinishBladeBind(bool bCancelled)
         }
     }
     if(GetWorld())if(auto* Bridge=GetWorld()->GetSubsystem<ULSArenaBridge>())
+    {
         Bridge->OnBladeBindEnded(Match->Contest.player,Match->Contest.enemy,PlayerLost,bCancelled);
+        if(bEscaped)Bridge->Hint(TEXT("BLADE LOCK | Disengaged"),FColor::Cyan);
+    }
     UE_LOG(LogLSArmed,Log,TEXT("BladeBind end result=%s player=%d enemy=%d"),
-        bCancelled?TEXT("cancelled"):PlayerWon?TEXT("player"):PlayerLost?TEXT("enemy"):TEXT("draw"),
+        bEscaped?TEXT("disengaged"):bCancelled?TEXT("cancelled"):PlayerWon?TEXT("player"):PlayerLost?TEXT("enemy"):TEXT("draw"),
         Match->Contest.player,Match->Contest.enemy);
 }

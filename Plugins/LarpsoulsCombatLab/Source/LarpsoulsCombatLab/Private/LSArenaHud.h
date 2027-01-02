@@ -47,8 +47,9 @@ public:
     static void Stop(TWeakObjectPtr<ULSArenaHud>& SlotRef);
     void PulsePerfectParry(float Strength);
     void PushDebug(const FString& Text,FColor Color,bool bDefense=false);
+    void PushCut(bool bIncoming,const FString& Grade,float Scale,float Damage);
     void ToggleDebug(){bDebugVisible=!bDebugVisible;}
-    void ClearPerfectParry(){ParryAt=-100.;}
+    void ClearPerfectParry(){ParryAt=-100.;RecentCut[0].At=RecentCut[1].At=-100.;}
 protected:
     virtual void NativeDestruct() override;
     virtual int32 NativePaint(const FPaintArgs&, const FGeometry&, const FSlateRect&,
@@ -61,6 +62,8 @@ private:
         double Until = -1;
     };
     struct FDebugLine{FString Text;FLinearColor Color;};
+    struct FCutNotice{FString Text;FLinearColor Color;double At=-100.;};
+    FCutNotice RecentCut[2];
     TArray<FDebugLine> DebugLines;
     FDebugLine LastDefense{TEXT("Parry: waiting for incoming sword contact"),FLinearColor(.7f,.8f,.85f,1.f)};
     bool bDebugVisible=true;

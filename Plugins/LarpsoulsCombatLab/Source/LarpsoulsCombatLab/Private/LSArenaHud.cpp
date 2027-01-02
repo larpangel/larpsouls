@@ -179,6 +179,15 @@ void ULSArenaHud::PushDebug(const FString& Text,FColor Color,bool bDefense)
     if(DebugLines.Num()>12)DebugLines.RemoveAt(0,DebugLines.Num()-12);
 }
 
+void ULSArenaHud::PushCut(bool bIncoming,const FString& Grade,float Scale,float Damage)
+{
+    if(!GetWorld())return;
+    auto& Cut=RecentCut[bIncoming?1:0];
+    Cut.Text=FString::Printf(TEXT("%s %s   x%.2f   %.2f DMG"),bIncoming?TEXT("TAKEN"):TEXT("DEALT"),*Grade,Scale,Damage);
+    Cut.At=GetWorld()->GetTimeSeconds();
+    Cut.Color=bIncoming?FLinearColor(1.f,.48f,.36f,1.f):Grade==TEXT("DEEP CUT")?FLinearColor(.46f,1.f,.42f,1.f):
+        Grade==TEXT("GRAZE")?FLinearColor(.75f,.79f,.85f,1.f):FLinearColor(1.f,.83f,.35f,1.f);
+}
 void ULSArenaHud::PulsePerfectParry(float Strength){if(GetWorld()){ParryAt=GetWorld()->GetTimeSeconds();ParryStrength=FMath::Clamp(Strength,0.f,1.5f);}}
 
 int32 ULSArenaHud::NativePaint(const FPaintArgs& Args, const FGeometry& Geometry, const FSlateRect& Clip,
@@ -372,8 +381,22 @@ int32 ULSArenaHud::NativePaint(const FPaintArgs& Args, const FGeometry& Geometry
             FSlateDrawElement::MakeText(List,Base+28,Geometry.ToPaintGeometry(FVector2f(W,30.f*Unit),
                 FSlateLayoutTransform(FVector2f(X,Y-26.f*Unit))),Label,Font,ESlateDrawEffect::None,FLinearColor(.95f,.94f,.80f,1.f));
             FSlateDrawElement::MakeText(List,Base+28,Geometry.ToPaintGeometry(FVector2f(W,28.f*Unit),
-                FSlateLayoutTransform(FVector2f(X,Y+H+4.f*Unit))),FString::Printf(TEXT("YOU %d   /   ENEMY %d"),PCount,ECount),Font,ESlateDrawEffect::None,FLinearColor(1.f,1.f,1.f,1.f));
+                FSlateLayoutTransform(FVector2f(X,Y+H+4.f*Unit))),FString::Printf(TEXT("YOU %d   /   ENEMY %d   |   WASD: EXIT"),PCount,ECount),Font,ESlateDrawEffect::None,FLinearColor(1.f,1.f,1.f,1.f));
         }
+    }
+    // Distinct outgoing and incoming game-cut notices, not dependent on F10.
+    for(int32 I=0;I<2;++I)
+    {
+        const auto& Cut=RecentCut[I];const double Age=GetWorld()->GetTimeSeconds()-Cut.At;
+        if(Age<0.||Age>1.1||Cut.Text.IsEmpty())continue;
+        const float Fade=Age<.65?1.f:float(FMath::Clamp((1.1-Age)/.45,0.,1.));
+        const float X=float(Size.X)*.5f+30.f*Unit,Y=float(Size.Y)*.55f+I*28.f*Unit;
+        const float W=FMath::Min(450.f*Unit,float(Size.X)-X-5.f),H=26.f*Unit;
+        Rect(29,X-4.f*Unit,Y-2.f*Unit,W+6.f*Unit,H+4.f*Unit,FLinearColor(.01f,.015f,.022f,.72f*Fade));
+        const FSlateFontInfo Font=FCoreStyle::GetDefaultFontStyle("Bold",FMath::Max(11,FMath::RoundToInt(19*Unit)));
+        auto Color=Cut.Color;Color.A*=Fade;
+        FSlateDrawElement::MakeText(List,Base+30,Geometry.ToPaintGeometry(FVector2f(W,H),
+            FSlateLayoutTransform(FVector2f(X,Y))),Cut.Text,Font,ESlateDrawEffect::None,Color);
     }
     // Single decaying accent, never periodic or strobing. A crystalline ring,
     // four rays and brief confirmation text let success feel distinct.
@@ -448,5 +471,5 @@ int32 ULSArenaHud::NativePaint(const FPaintArgs& Args, const FGeometry& Geometry
             DrawLog(Line.Text,Line.Color,2+I);
         }
     }
-    return Base+28;
+    return Base+30;
 }

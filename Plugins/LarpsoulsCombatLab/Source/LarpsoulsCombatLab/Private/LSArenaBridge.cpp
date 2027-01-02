@@ -2,6 +2,7 @@
 #include "LSArenaHud.h"
 #include "LSArmedEnemies.h"
 #include "LSBladeArc.h"
+#include "LSGameplayCut.h"
 #include "LSNormalSlashSpeed.h"
 #include "LSSwordAnimInstance.h"
 #include "LSWeaponVisualSettings.h"
@@ -430,6 +431,13 @@ void ULSArenaBridge::NormalAttack()
 {
     if(State&&CanMobility())StartSlash(false,0.f);
 }
+void ULSArenaBridge::ShowCutFeedback(bool bIncoming,const TCHAR* Grade,float Scale,float Damage,float Coverage)
+{
+    if(!Grade||!*Grade||!FMath::IsFinite(Damage)||Damage<=0.f)return;
+    if(State)if(auto* Hud=State->ArenaHud.Get())Hud->PushCut(bIncoming,Grade,Scale,Damage);
+    UE_LOG(LogTemp,Log,TEXT("LSCut: %s %s multiplier=%.3f damage=%.3f coverage=%.3f"),
+        bIncoming?TEXT("received"):TEXT("dealt"),Grade,Scale,Damage,Coverage);
+}
 void ULSArenaBridge::Hint(const FString& Text,FColor Color)
 {
     if(State)if(auto* Hud=State->ArenaHud.Get())Hud->PushDebug(Text,Color);
@@ -657,7 +665,7 @@ void ULSArenaBridge::Tick(float DeltaTime)
     }
     const bool Resumed=State->bInputsBlocked;
     State->bInputsBlocked=false;
-    if(auto* Armed=W->GetSubsystem<ULSArmedEnemies>();Armed&&Armed->IsBladeBindActive(C))
+    if(auto* Armed=W->GetSubsystem<ULSArmedEnemies>();Armed&&Armed->IsBladeBindActive(C)&&!Armed->PollBladeBindEscape(C))
     {
         State->Mouse.Reset();State->bChargeRearm=true;
         if(auto* Mesh=C->GetMesh();Mesh&&!State->BindMesh.IsValid())
@@ -1381,7 +1389,10 @@ void ULSArenaBridge::UpdateSlash(float DeltaTime)
             // Its per-montage hit set is authoritative for both attack types;
             // a discrete phase-gated RegisterValidatedHit would drop the
             // closing part of a valid frame again.
-            const float Damage=State->bSkillSwing?S->SkillDamage:S->NormalDamage;
+            const bool bGrade=HasClass(T,TEXT("BP_CombatEnemy_C"));
+            const auto Cut=bGrade?LSRateCut(T,Base,Tip,State->SweepRadius):larpsouls::combat::gameplay_cut::Result{};
+            const float Scale=LSCutMultiplier(Cut);
+            const float Damage=(State->bSkillSwing?S->SkillDamage:S->NormalDamage)*Scale;
             const FVector Away=T->GetActorLocation()-Body.GetLocation();
             FVector Impulse=Away.GetSafeNormal()*150.f;
             if(HasClass(T,TEXT("BP_CombatEnemy_C")))
@@ -1405,6 +1416,7 @@ void ULSArenaBridge::UpdateSlash(float DeltaTime)
                 ImpactFeedback(TEXT("damageable"),HasClass(T,TEXT("BP_Combat_Dummy_C"))?3:HasClass(T,TEXT("BP_Combat_DamageableBox_C"))?6:9,Point);
                 if(Diag.Mode)Diag.Note(EBladeDiagReason::Accepted,Hit,SamplePos,Point,FString::Printf(TEXT("dispatchedDamage=%.2f hpBefore=%s hpAfter=%s"),
                     Damage,*BladeHPText(Before),*BladeHPText(BladeHP(T))));
+                if(bGrade)ShowCutFeedback(false,LSCutLabel(Cut.grade),Scale,Damage,float(Cut.coverage));
                 UE_LOG(LogTemp,Log,TEXT("LSArena: blade swept hit %s damage %.1f"),*T->GetName(),Damage);
             }
             else if(State.Get()==Original&&State->AttackMontage.IsValid())Diag.Note(EBladeDiagReason::DispatchRejected,Hit,SamplePos,Point);
