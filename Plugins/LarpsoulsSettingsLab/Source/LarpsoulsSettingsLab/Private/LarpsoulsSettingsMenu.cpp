@@ -111,7 +111,11 @@ TSharedRef<SWidget> ULSSettingsMenu::RebuildWidget()
         AddRow(WidgetTree,Box,TEXT("Sword swing volume"),SwordSwingVolume);
         AddRow(WidgetTree,Box,TEXT("Impact sound volume"),SwordImpactVolume);
         AddRow(WidgetTree,Box,TEXT("Charge & release volume"),SwordChargeVolume);
-        Status=Label(WidgetTree,TEXT("Mouse, combat feedback, audio and first-person sword settings apply immediately. Charge controls require fresh press after closing. Graphics remains draft."),13,Muted);Add(Box,Status);
+        Add(Box,Label(WidgetTree,TEXT("EXPERIMENTAL / HUD"),13,Muted));
+        HudLength=Number(WidgetTree,.65f,1.6f,.05f);
+        AddRow(WidgetTree,Box,TEXT("Player HP & stamina length (1 = default)"),HudLength);
+        Add(Box,Label(WidgetTree,TEXT("Drag or enter a value. Changes width only; enemy bars remain unchanged."),13,Muted));
+        Status=Label(WidgetTree,TEXT("Mouse, combat feedback, audio, HUD and first-person sword settings apply immediately. Charge controls require fresh press after closing. Graphics remains draft."),13,Muted);Add(Box,Status);
         auto* Actions=WidgetTree->ConstructWidget<UHorizontalBox>();
         auto* ResetButton=WidgetTree->ConstructWidget<UButton>();ResetButton->AddChild(Label(WidgetTree,TEXT("RESET DRAFT"),14,Text));Actions->AddChildToHorizontalBox(ResetButton)->SetSize(FSlateChildSize(ESlateSizeRule::Fill));
         auto* ApplyButton=WidgetTree->ConstructWidget<UButton>();ApplyButton->SetBackgroundColor(FLinearColor(.20f,.34f,.16f));ApplyButton->AddChild(Label(WidgetTree,TEXT("APPLY"),14,Text));Actions->AddChildToHorizontalBox(ApplyButton)->SetSize(FSlateChildSize(ESlateSizeRule::Fill));Add(Box,Actions);
@@ -132,6 +136,7 @@ TSharedRef<SWidget> ULSSettingsMenu::RebuildWidget()
         SwordSwingVolume->OnValueChanged.AddDynamic(this,&ULSSettingsMenu::SwordSwingVolumeChanged);
         SwordImpactVolume->OnValueChanged.AddDynamic(this,&ULSSettingsMenu::SwordImpactVolumeChanged);
         SwordChargeVolume->OnValueChanged.AddDynamic(this,&ULSSettingsMenu::SwordChargeVolumeChanged);
+        HudLength->OnValueChanged.AddDynamic(this,&ULSSettingsMenu::HudLengthChanged);
         Graphics->OnSelectionChanged.AddDynamic(this,&ULSSettingsMenu::GraphicsChanged);
         ChargeControls->OnSelectionChanged.AddDynamic(this,&ULSSettingsMenu::ChargeControlsChanged);
         ResetButton->OnClicked.AddDynamic(this,&ULSSettingsMenu::ResetOptions);
@@ -145,7 +150,7 @@ void ULSSettingsMenu::NativeConstruct()
 }
 void ULSSettingsMenu::Refresh()
 {
-    if(!SensSlider||!SensNumber||!RefDPI||!GameDPI||!Invert||!FOVNumber||!Graphics||!ImpactIntensity||!ImpactDuration||!ImpactSurfaces||!FPPSwordSize||!FPPSwordMotion||!FPPSwordRight||!FPPSwordDown||!SwordSwingVolume||!SwordImpactVolume||!SwordChargeVolume||!ChargeControls)return;
+    if(!SensSlider||!SensNumber||!RefDPI||!GameDPI||!Invert||!FOVNumber||!Graphics||!ImpactIntensity||!ImpactDuration||!ImpactSurfaces||!FPPSwordSize||!FPPSwordMotion||!FPPSwordRight||!FPPSwordDown||!SwordSwingVolume||!SwordImpactVolume||!SwordChargeVolume||!ChargeControls||!HudLength)return;
     bRefreshing=true;
     SensSlider->SetValue(FMath::Min(10.f,Draft.CS2Sensitivity));SensNumber->SetValue(Draft.CS2Sensitivity);
     RefDPI->SetValue(Draft.ReferenceDPI);GameDPI->SetValue(Draft.ActualDPI);
@@ -154,6 +159,7 @@ void ULSSettingsMenu::Refresh()
     FPPSwordSize->SetValue(Draft.FirstPersonSwordSize);FPPSwordMotion->SetValue(Draft.FirstPersonSwordMotion);
     FPPSwordRight->SetValue(Draft.FirstPersonSwordRightCM);FPPSwordDown->SetValue(Draft.FirstPersonSwordDownCM);
     SwordSwingVolume->SetValue(Draft.SwordSwingVolume);SwordImpactVolume->SetValue(Draft.SwordImpactVolume);SwordChargeVolume->SetValue(Draft.SwordChargeVolume);
+    HudLength->SetValue(Draft.PlayerHudLength);
     Graphics->SetSelectedOption(Draft.GraphicsProfile==ELSGraphicsProfile::Laptop?TEXT("Laptop"):TEXT("Cinematic"));
     ChargeControls->SetSelectedOption(ChargeName(Draft.ChargeInputMode));
     bRefreshing=false;RefreshMatch();
@@ -179,6 +185,7 @@ void ULSSettingsMenu::FPPSwordDownChanged(float V){if(!bRefreshing&&FMath::IsFin
 void ULSSettingsMenu::SwordSwingVolumeChanged(float V){if(!bRefreshing&&FMath::IsFinite(V))Draft.SwordSwingVolume=FMath::Clamp(V,0.f,1.5f);}
 void ULSSettingsMenu::SwordImpactVolumeChanged(float V){if(!bRefreshing&&FMath::IsFinite(V))Draft.SwordImpactVolume=FMath::Clamp(V,0.f,1.5f);}
 void ULSSettingsMenu::SwordChargeVolumeChanged(float V){if(!bRefreshing&&FMath::IsFinite(V))Draft.SwordChargeVolume=FMath::Clamp(V,0.f,1.5f);}
+void ULSSettingsMenu::HudLengthChanged(float V){if(!bRefreshing&&FMath::IsFinite(V))Draft.PlayerHudLength=FMath::Clamp(V,.65f,1.6f);}
 void ULSSettingsMenu::GraphicsChanged(FString Item,ESelectInfo::Type SelectionType){(void)SelectionType;if(!bRefreshing)Draft.GraphicsProfile=Item==TEXT("Cinematic")?ELSGraphicsProfile::Cinematic:ELSGraphicsProfile::Laptop;}
 void ULSSettingsMenu::ChargeControlsChanged(FString Item,ESelectInfo::Type SelectionType)
 {

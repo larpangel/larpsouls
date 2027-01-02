@@ -13,8 +13,12 @@ assert(std::abs(a-b)<.0001 && a>.25 && a<.27);
 assert(!relevant(2300,2200,600,true,true) && !relevant(601,2200,600,false,false));
 assert(relevant(600,2200,600,false,false) && relevant(900,2200,600,true,false) && relevant(900,2200,600,false,true));
 for(int i=0;i<100;i++)assert(edge(i*.01f,342,26)>edge((i+1)*.01f,342,26));
-for(double scale:{.5,1.,2.}) {
-    const double w=342*scale,h=26*scale,total=full_area(w,h);
+assert(player_width(1,1,1920)==342.f);
+assert(player_width(1,0,1920)==player_width(1,.65f,1920));
+assert(player_width(1,3,1920)==player_width(1,1.6f,1920));
+assert(player_width(2,1.6f,100)==100);
+for(double scale:{.5,1.,2.}) for(float length:{.65f,1.f,1.6f}) {
+    const double w=player_width(static_cast<float>(scale),length,10000),h=26*scale,total=full_area(w,h);
     double prev=0;
     for(int i=0;i<=1000;++i){double f=i/1000.,cut=diagonal_cut(f,w,h);assert(cut>=prev);prev=cut;assert(std::abs(fill_area(cut,w,h)/total-f)<.00001);}
     const double cut=diagonal_cut(.01,w,h);assert(cut<h && std::abs(cut*cut/2-total*.01)<.05*scale*scale);

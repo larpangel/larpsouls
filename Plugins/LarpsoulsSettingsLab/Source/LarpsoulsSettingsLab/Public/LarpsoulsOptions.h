@@ -45,6 +45,8 @@ struct FLSOptions
     float FirstPersonSwordRightCM = 30.f;
     UPROPERTY(EditAnywhere, BlueprintReadWrite, Category="Experimental")
     float FirstPersonSwordDownCM = 29.f;
+    UPROPERTY(EditAnywhere, BlueprintReadWrite, Category="Experimental")
+    float PlayerHudLength = 1.f;
     UPROPERTY(EditAnywhere, BlueprintReadWrite, Category="Combat Controls")
     ELSChargeInputMode ChargeInputMode=ELSChargeInputMode::HoldLMB;
     UPROPERTY(EditAnywhere, BlueprintReadWrite, Category="Combat Audio")

@@ -1,5 +1,6 @@
 #include "LSArenaHud.h"
 #include "LSHudMath.h"
+#include "LarpsoulsOptions.h"
 #include "LarpsoulsTechniqueComponent.h"
 #include "Blueprint/WidgetBlueprintLibrary.h"
 #include "Blueprint/WidgetTree.h"
@@ -256,7 +257,7 @@ int32 ULSArenaHud::NativePaint(const FPaintArgs& Args, const FGeometry& Geometry
         Line(Z+3,Fill,H*.045f,FMath::Lerp(S->Stamina,FLinearColor::White,.55f));
     };
 
-    const float Width = 342*Scale;
+    const float Width=ls_hud::player_width(Scale,ULSOptionsLibrary::LoadOptions().PlayerHudLength,float(Size.X));
     const float Left = FMath::Clamp(float(S->Margin.X)*Unit,0.f,float(Size.X)-Width);
     const float Top = FMath::Clamp(float(S->Margin.Y)*Unit,0.f,float(Size.Y)-38*Scale);
     FVector Eye;

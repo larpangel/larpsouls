@@ -18,6 +18,10 @@ inline float follow(float previous, float target, float dt, float rate)
 }
 
 // Right edge at normalized depth y. The lower shelf joins the tip with a bevel.
+inline float player_width(float scale,float length,float available)
+{
+    return std::min(342.f*scale*std::clamp(length,.65f,1.6f),std::max(available,0.f));
+}
 inline float edge(float y, float width, float height)
 {
     return y < .64f ? width - y * height * .65f
