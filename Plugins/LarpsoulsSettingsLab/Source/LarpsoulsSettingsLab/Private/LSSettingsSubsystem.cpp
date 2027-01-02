@@ -4,6 +4,7 @@
 #include "Engine/World.h"
 #include "GameFramework/PlayerController.h"
 #include "InputCoreTypes.h"
+#include "Kismet/GameplayStatics.h"
 
 bool ULSSettingsSubsystem::DoesSupportWorldType(EWorldType::Type Type) const
 {
@@ -20,7 +21,9 @@ void ULSSettingsSubsystem::Tick(float DeltaTime)
     if (!W || W->GetNetMode() != NM_Standalone) return;
     APlayerController* PC = W->GetFirstPlayerController();
     if(!bAppliedDisplay&&IsValid(PC)&&PC->IsLocalController())
-    {bAppliedDisplay=true;ULSOptionsLibrary::ApplyFrameRateLimit(ULSOptionsLibrary::LoadOptions().MaxFPS);}
+    {bAppliedDisplay=true;const auto O=ULSOptionsLibrary::LoadOptions();ULSOptionsLibrary::ApplyFrameRateLimit(O.MaxFPS);
+     UGameplayStatics::SetGlobalTimeDilation(W,O.ExperimentalTimeScale);
+     UE_LOG(LogTemp,Log,TEXT("LSDisplay: test world time scale %.2f"),UGameplayStatics::GetGlobalTimeDilation(W));}
     if (Menu)
     {
         if (!IsValid(PC) || Owner.Get() != PC) Close();
@@ -57,6 +60,9 @@ void ULSSettingsSubsystem::Close()
         PC->bShowMouseCursor = bPreviousCursor;
         PC->FlushPressedKeys();
         if (bPausedByUs) PC->SetPause(false);
+        if(auto* W=GetWorld();W&&W->GetNetMode()==NM_Standalone)
+        {UGameplayStatics::SetGlobalTimeDilation(W,ULSOptionsLibrary::LoadOptions().ExperimentalTimeScale);
+         UE_LOG(LogTemp,Log,TEXT("LSDisplay: test world time scale %.2f"),UGameplayStatics::GetGlobalTimeDilation(W));}
     }
     Owner.Reset();
     bPausedByUs = false;

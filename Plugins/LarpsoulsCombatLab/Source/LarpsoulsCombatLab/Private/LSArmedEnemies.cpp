@@ -51,6 +51,7 @@ struct FLSArmedBot
     uint64 GuardSampleId=0;
     double SteelStop=2.; // normalized cutoff for the current post-actor sample only
     double SteelUntil=0.;
+    double NextForecastAt=0.;
     double GuardSampleTime=-1.;
     FTransform GuardGrip=FTransform::Identity;
     TWeakObjectPtr<ACharacter> GuardTarget;
@@ -685,7 +686,8 @@ void ULSArmedEnemies::AfterActors(UWorld* World,ELevelTick TickType,float DeltaS
 }
 
 void ULSArmedEnemies::FindSteel(ACharacter* Player,uint64 Swing,const FLSBladeArc& Arc,
-    double From,double To,FLSSteelImpact& Out)
+    double From,double To,FLSSteelImpact& Out,
+    double GuardFrom,double GuardTo,double PlayerPhase,double PlayerDuration,double PlayerOpen,double PlayerClose)
 {
     namespace c=larpsouls::contact;
     if(!bEnabled||!IsValid(Player)||!Player->GetMesh())return;
@@ -727,7 +729,7 @@ void ULSArmedEnemies::FindSteel(ACharacter* Player,uint64 Swing,const FLSBladeAr
         const bool Same=B.GuardSampleId==Swing;
         B.GuardGrip=LSArmed::Grip(B,S);
         B.GuardSampleTime=Now;B.GuardSampleId=Swing;
-        if(!Same||!Active||!(Dt>0&&Dt<=.125)||B.ChargeUntil>=0.||
+        if(!Same||!(Dt>0&&Dt<=.125)||B.ChargeUntil>=0.||
            P->GetMesh()->GetAnimInstance()!=B.Graph.Get()||P->GetMesh()->IsAnySimulatingPhysics()||
            !P->GetCharacterMovement()||!P->GetCharacterMovement()->IsMovingOnGround()||
            P->GetCharacterMovement()->GetRootMotionSource(FName(TEXT("LSEnemyKnockback"))).IsValid()||
@@ -742,7 +744,48 @@ void ULSArmedEnemies::FindSteel(ACharacter* Player,uint64 Swing,const FLSBladeAr
                !B.Graph->Montage_IsPlaying(M)||B.Graph->GetCurrentActiveMontage()!=M||
                FMath::Abs((Now-B.SampleTime)-Dt)>.0001)continue;
             const double T=B.Graph->Montage_GetPosition(M)/M->GetPlayLength();
-            const auto Span=LSArmed::blade::clip(B.Duel.previous,T,B.Duel.open,B.Duel.close);
+            const auto Span=LSArmed::blade::clip(B.Duel.previous,T,LSClashOpen(B.Duel.open,B.ActiveDuration),B.Duel.close);
+            // Bounded forward authored-pose forecast, diagnostic only. Actual steel
+            // response is still based on the measured sweep below.
+            if(LSArmed::Clashes.GetValueOnGameThread()>=3&&Now>=B.NextForecastAt&&
+               PlayerDuration>0.&&PlayerPhase>=0.&&PlayerPhase<1.&&T>=0.&&T<1.&&
+               FVector::DistSquared(P->GetActorLocation(),Player->GetActorLocation())<FMath::Square(350.))
+            {
+                B.NextForecastAt=Now+.10;
+                const double Horizon=FMath::Min3(.10,(1.-PlayerPhase)*PlayerDuration,(1.-T)*B.ActiveDuration);
+                if(Horizon>.01)
+                {
+                    const auto PA=LSArmed::blade::clip(PlayerPhase,PlayerPhase+Horizon/PlayerDuration,LSClashOpen(PlayerOpen,PlayerDuration),PlayerClose);
+                    const auto PB=LSArmed::blade::clip(T,T+Horizon/B.ActiveDuration,LSClashOpen(B.Duel.open,B.ActiveDuration),B.Duel.close);
+                    auto* GraphA=Cast<ULSSwordAnimInstance>(Player->GetMesh()->GetAnimInstance());
+                    if(PA&&PB&&GraphA)
+                    {
+                        const double L=FMath::Max(PA->begin,PB->begin),R=FMath::Min(PA->end,PB->end);
+                        FLSBladeArc FutureA(Arc.At(1.),Arc.At(1.)),FutureB(B.GuardGrip,B.GuardGrip);
+                        const FTransform PlayerAttach=Arc.At(1.).GetRelativeTransform(Player->GetMesh()->GetSocketTransform(S->HandSocket,RTS_World));
+                        if(L<R&&FutureA.Forecast(GraphA->SteelClip(),PlayerAttach,PlayerPhase,PlayerPhase+Horizon/PlayerDuration,Player->GetVelocity()*Horizon)&&
+                           FutureB.Forecast(B.Graph->SteelClip(),B.Sword->GetRelativeTransform(),T,T+Horizon/B.ActiveDuration,P->GetVelocity()*Horizon))
+                        {
+                            for(int32 I=0;I<8;++I)
+                            {
+                                const double A=FMath::Max(0.,L*8-I),Z=FMath::Min(1.,R*8-I);
+                                if(A>=Z)continue;
+                                c::Rod RA,RB;
+                                if(!Blade(FutureA.At(double(I)/8),FutureA.At(double(I+1)/8),RA)||
+                                   !Blade(FutureB.At(double(I)/8),FutureB.At(double(I+1)/8),RB))break;
+                                const c::Query Q{Horizon/8,A,Z};
+                                const auto H=c::sweep(RA,RB,Q);
+                                if(H.status==c::Status::Impact&&H.closing>0.)
+                                {
+                                    UE_LOG(LogLSArmed,Log,TEXT("forecast (not confirmed) %s ahead=%.1fms playerPhase=%.3f enemyPhase=%.3f"),*P->GetName(),1000.*Horizon*(I+H.time)/8.,PlayerPhase,T);
+                                    break;
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+            if(!Active)continue;
             if(Span&&S->HandSocket==TEXT("hand_r"))
                 Other.Refine(B.Graph->SteelClip(),B.Sword->GetRelativeTransform(),B.Duel.previous,T);
             if(!Span||(T-B.Duel.previous)*B.ActiveDuration>.125||
@@ -754,7 +797,8 @@ void ULSArmedEnemies::FindSteel(ACharacter* Player,uint64 Swing,const FLSBladeAr
         }
         else
         {
-            if(!CanGuard||!B.Reflex.pending||B.GuardTarget.Get()!=Player||
+            Lo=FMath::Max(Lo,GuardFrom);Hi=FMath::Min(Hi,GuardTo);
+            if(!Active||Lo>=Hi||!CanGuard||!B.Reflex.pending||B.GuardTarget.Get()!=Player||
                B.Duel.stage(Now)!=larpsouls::enemy::Stage::Ready||B.Graph->IsAnyMontagePlaying())continue;
             const FVector Delta=Player->GetActorLocation()-P->GetActorLocation();
             if(FVector::DotProduct(P->GetActorForwardVector(),Delta.GetSafeNormal2D())<.5)continue;
@@ -789,6 +833,9 @@ void ULSArmedEnemies::FindSteel(ACharacter* Player,uint64 Swing,const FLSBladeAr
             UsedTaper=Profile&&E1.valid()&&E2.valid()&&Uniform(Arc.At(L0).GetScale3D())&&
                 Uniform(Other.At(L0).GetScale3D());
             const auto H=UsedTaper?c::edgeSweep(E1,E2,Q):c::sweep(Attack,Defense,Q);
+            if(LSArmed::Clashes.GetValueOnGameThread()>=3&&H.status!=c::Status::Miss)
+                UE_LOG(LogLSArmed,Log,TEXT("steel candidate %s attack=%d status=%d closing=%.2f playerPhase=%.3f enemyPhase=%.3f"),
+                *P->GetName(),int32(Attacking),int32(H.status),H.closing,PlayerPhase,EndPhase);
             if(H.status!=c::Status::Impact||H.closing<=0.)continue;
             if(Attacking)
             {

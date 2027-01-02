@@ -1103,15 +1103,47 @@ void ULSArenaBridge::UpdateSlash(float DeltaTime)
     if(Normalized<PreviousNormalized){Diag.StopReason=TEXT("montage_rewind");StopSlash();return;}
 
     const auto Interval=blade::clip(PreviousNormalized,Normalized,State->ActiveOpen,State->ActiveClose);
+    // Steel can meet during the committed wind-up; body damage still uses Interval.
+    const auto SteelInterval=blade::clip(PreviousNormalized,Normalized,LSClashOpen(State->ActiveOpen,State->SwingDuration),State->ActiveClose);
     FLSBladeArc Arc(Prev,Current);
-    if(Interval&&S->HandSocket==TEXT("hand_r"))
+    if(SteelInterval&&S->HandSocket==TEXT("hand_r"))
         if(auto* Graph=Cast<ULSSwordAnimInstance>(Anim))
             Arc.Refine(Graph->SteelClip(),Sword->GetRelativeTransform(),PreviousNormalized,Normalized);
     FLSSteelImpact Steel;
     auto* Armed=GetWorld()->GetSubsystem<ULSArmedEnemies>();
+    const double PoseElapsed=(Normalized-PreviousNormalized)*State->SwingDuration;
+    const double ActorTravel=FVector::Dist(PrevPawn.GetLocation(),CurrentPawn.GetLocation());
+    const bool ValidSteelMotion=blade::continuous(DeltaTime,ActorTravel,Arc.MaxAngle())&&PoseElapsed<=.125;
     if(Armed)Armed->FindSteel(Pawn.Get(),State->SlashId,Arc,
-        Interval?Interval->begin:0.,Interval?Interval->end:0.,Steel);
+        ValidSteelMotion&&SteelInterval?SteelInterval->begin:0.,ValidSteelMotion&&SteelInterval?SteelInterval->end:0.,Steel,
+        Interval?Interval->begin:0.,Interval?Interval->end:0.,Normalized,State->SwingDuration,State->ActiveOpen,State->ActiveClose);
     const double GuardAt=Steel.Time;
+    const double GuardPosition=GuardAt<=1.?FMath::Lerp(PreviousNormalized,Normalized,GuardAt):2.;
+    // A single cosmetic pulse per montage: never multiply shake by samples or targets.
+    auto ImpactFeedback=[&](const TCHAR* Kind,int32 AudioGroup,const FVector& Contact)
+    {
+        if(State->bImpactFeedbackSent)return;
+        State->bImpactFeedbackSent=true;
+        PlayCombatSFX(AudioGroup,3,State->ImpactSFXVolume,&Contact);
+        if(State->ImpactShakeIntensity>0.f)if(auto* Modifier=ImpactModifier(Controller.Get(),true))
+        {
+            Modifier->Trigger(State->ImpactShakeIntensity,State->ImpactShakeSeconds,State->bSkillSwing);
+            UE_LOG(LogTemp,Log,TEXT("LSArena: impact shake %s intensity=%.2f duration=%.0fms"),Kind,State->ImpactShakeIntensity,State->ImpactShakeSeconds*1000.f);
+        }
+    };
+    auto CommitContact=[&]()
+    {
+        if(!ValidSteelMotion||GuardAt>1.||!Armed||!Armed->CommitSteel(Pawn.Get(),Steel,GuardPosition))return false;
+        State->SteelUntil=GetWorld()->GetTimeSeconds()+Steel.Hold+.16;
+        Diag.StopReason=Steel.Attacking?TEXT("attack_steel"):TEXT("guard_steel");
+        ImpactFeedback(TEXT("steel"),6,Steel.Point);
+        UE_LOG(LogTemp,Log,TEXT("LSArena: enemy steel intercepted slash at %.3f (%s)%s"),GuardPosition,Steel.Label,
+            GuardPosition<State->ActiveOpen?TEXT(" [windup]"):TEXT(""));
+        StopSlash();
+        return true;
+    };
+    // Before the body-damage window, only real steel contact may stop a swing.
+    if(GuardAt<=1.&&(!Interval||GuardAt<=Interval->begin)&&CommitContact())return;
     if(!Interval)
     {
         if(Diag.Mode)
@@ -1124,8 +1156,6 @@ void ULSArenaBridge::UpdateSlash(float DeltaTime)
         return;
     }
     const double PoseAngle=Prev.GetRotation().AngularDistance(Current.GetRotation());
-    const double ActorTravel=FVector::Dist(PrevPawn.GetLocation(),CurrentPawn.GetLocation());
-    const double PoseElapsed=(Normalized-PreviousNormalized)*State->SwingDuration;
     if(Diag.Mode)
     {
         ++Diag.ActiveFrames;
@@ -1163,7 +1193,6 @@ void ULSArenaBridge::UpdateSlash(float DeltaTime)
     // active slash, using its clipped evaluated blade motion rather than a
     // camera-fixed visual. Close and ranged contacts share the cast ledger.
     const double EmitAt=(State->ActiveOpen+State->ActiveClose)*.5;
-    const double GuardPosition=FMath::Lerp(PreviousNormalized,Normalized,GuardAt);
     if((GuardAt>1.||EmitAt<GuardPosition)&&State->bSkillSwing&&!State->bProjectileLaunched&&State->SkillLedger&&PreviousNormalized<=EmitAt&&Normalized>=EmitAt)
     {
         State->bProjectileLaunched=true;
@@ -1213,30 +1242,10 @@ void ULSArenaBridge::UpdateSlash(float DeltaTime)
     };
 
     auto* Original=State.Get();
-    // A single cosmetic pulse per montage: never multiply shake by samples or targets.
-    auto ImpactFeedback=[&](const TCHAR* Kind,int32 AudioGroup,const FVector& Contact)
-    {
-        if(State->bImpactFeedbackSent)return;
-        State->bImpactFeedbackSent=true;
-        PlayCombatSFX(AudioGroup,3,State->ImpactSFXVolume,&Contact);
-        if(State->ImpactShakeIntensity>0.f)if(auto* Modifier=ImpactModifier(Controller.Get(),true))
-        {
-            Modifier->Trigger(State->ImpactShakeIntensity,State->ImpactShakeSeconds,State->bSkillSwing);
-            UE_LOG(LogTemp,Log,TEXT("LSArena: impact shake %s intensity=%.2f duration=%.0fms"),Kind,State->ImpactShakeIntensity,State->ImpactShakeSeconds*1000.f);
-        }
-    };
     for(int32 Step=0;Step<=Steps;++Step)
     {
         const double Alpha=FMath::Lerp(Interval->begin,Interval->end,static_cast<double>(Step)/Steps);
-        if(Alpha>=GuardAt&&Armed&&Armed->CommitSteel(Pawn.Get(),Steel,GuardPosition))
-        {
-            State->SteelUntil=GetWorld()->GetTimeSeconds()+Steel.Hold+.16;
-            Diag.StopReason=Steel.Attacking?TEXT("attack_steel"):TEXT("guard_steel");
-            ImpactFeedback(TEXT("steel"),6,Steel.Point);
-            UE_LOG(LogTemp,Log,TEXT("LSArena: enemy steel intercepted slash at %.3f (%s)"),GuardPosition,Steel.Label);
-            StopSlash();
-            return;
-        }
+        if(Alpha>=GuardAt&&CommitContact())return;
         const FTransform Pose=Arc.At(Alpha);
         const FTransform Body=Blend(PrevPawn,CurrentPawn,Alpha);
         const FVector Base=Pose.TransformPosition(State->BladeBaseLocal),Tip=Pose.TransformPosition(State->BladeTipLocal);

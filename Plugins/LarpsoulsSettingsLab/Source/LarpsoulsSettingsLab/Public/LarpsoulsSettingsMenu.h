@@ -34,6 +34,7 @@ private:
     UPROPERTY(Transient) TObjectPtr<UCheckBox> Invert;
     UPROPERTY(Transient) TObjectPtr<UComboBoxString> Graphics;
     UPROPERTY(Transient) TObjectPtr<USpinBox> FPSLimit;
+    UPROPERTY(Transient) TObjectPtr<USpinBox> TimeScale;
     UPROPERTY(Transient) TObjectPtr<USpinBox> HitReaction;
     UPROPERTY(Transient) TObjectPtr<USpinBox> Knockback;
     UPROPERTY(Transient) TObjectPtr<USpinBox> DashDistance;
@@ -87,6 +88,7 @@ private:
     UFUNCTION() void SkillMinChargeChanged(float V);
     UFUNCTION() void SkillFullChargeChanged(float V);
     UFUNCTION() void FPSLimitChanged(float V);
+    UFUNCTION() void TimeScaleChanged(float V);
     UFUNCTION() void HitReactionChanged(float V);
     UFUNCTION() void KnockbackChanged(float V);
     UFUNCTION() void DashDistanceChanged(float V);

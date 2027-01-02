@@ -32,6 +32,8 @@ struct FLSOptions
     ELSGraphicsProfile GraphicsProfile = ELSGraphicsProfile::Laptop;
     UPROPERTY(EditAnywhere, BlueprintReadWrite, Category="Graphics",meta=(ClampMin="0",ClampMax="500"))
     int32 MaxFPS = 60;
+    UPROPERTY(EditAnywhere, BlueprintReadWrite, Category="Experimental",meta=(ClampMin="0.25",ClampMax="1.0"))
+    float ExperimentalTimeScale = 1.f;
     // Visual-only, local camera impact settings. Zero intensity disables the effect.
     UPROPERTY(EditAnywhere, BlueprintReadWrite, Category="Experimental")
     float ImpactShakeIntensity = 0.65f;

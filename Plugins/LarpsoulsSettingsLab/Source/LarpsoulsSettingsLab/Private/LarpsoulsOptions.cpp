@@ -24,6 +24,7 @@ bool ULSOptionsLibrary::IsValidOptions(const FLSOptions& O)
     return larpsouls::settings::valid(ToProfile(O)) && FMath::IsFinite(O.FOV) &&
         O.FOV>=60.0f && O.FOV<=120.0f &&
         (O.MaxFPS==0||(O.MaxFPS>=20&&O.MaxFPS<=500))&&
+        FMath::IsFinite(O.ExperimentalTimeScale)&&O.ExperimentalTimeScale>=.25f&&O.ExperimentalTimeScale<=1.f&&
         O.HitReactionMS>=60&&O.HitReactionMS<=600&&
         O.DashDistanceCM>=100&&O.DashDistanceCM<=700&&
         O.DashStaminaCost>=0&&O.DashStaminaCost<=40&&

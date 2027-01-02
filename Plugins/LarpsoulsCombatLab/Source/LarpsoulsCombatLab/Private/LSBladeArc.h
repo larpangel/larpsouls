@@ -57,6 +57,43 @@ struct FLSBladeArc
         }
         P[Count]=B;N=Count;
     }
+    // Forecast only: authored normal clip sampled ahead from the actual grip.
+    // Assumes the current residual pose and linear actor velocity persist.
+    // This can inform diagnostics; it never authorizes a collision.
+    bool Forecast(const UAnimSequence* Clip,const FTransform& Attachment,double From,double To,
+                  const FVector& Travel)
+    {
+        if(!Clip||!Clip->GetSkeleton()||!(From>=0.&&To<=1.&&To>From&&To-From<=.25)||
+            Travel.ContainsNaN()||P[0].ContainsNaN())return false;
+        if(Clip->GetFName()!=TEXT("GS_Attack_A_Fast")&&Clip->GetFName()!=TEXT("GS_Attack_B_Fast"))return false;
+        const auto& Ref=Clip->GetSkeleton()->GetReferenceSkeleton();
+        const int32 Hand=Ref.FindBoneIndex(TEXT("hand_r"));
+        if(Hand==INDEX_NONE)return false;
+        constexpr int32 Count=8;
+        FTransform Raw[Count+1];
+        for(int32 I=0;I<=Count;++I)
+        {
+            FAnimExtractContext Context(FMath::Lerp(From,To,double(I)/Count)*Clip->GetPlayLength(),false);
+            FTransform Grip=Attachment;
+            for(int32 J=Hand;J!=INDEX_NONE;J=Ref.GetParentIndex(J))
+            {
+                FTransform Local=Ref.GetRefBonePose()[J];
+                Clip->GetBoneTransform(Local,FSkeletonPoseBoneIndex(J),Context,false);
+                Grip=Grip*Local;
+            }
+            if(Grip.ContainsNaN())return false;
+            Raw[I]=Grip;
+        }
+        const FTransform Anchor=P[0];
+        for(int32 I=1;I<=Count;++I)
+        {
+            P[I]=Raw[I].GetRelativeTransform(Raw[0])*Anchor;
+            P[I].AddToTranslation(Travel*(double(I)/Count));
+            if(P[I].ContainsNaN()||FVector::Dist(P[I].GetLocation(),Anchor.GetLocation())>200.)return false;
+        }
+        N=Count;
+        return MaxAngle()<=2.094396;
+    }
     FTransform At(double U)const
     {
         const double X=FMath::Clamp(U,0.,1.)*N;

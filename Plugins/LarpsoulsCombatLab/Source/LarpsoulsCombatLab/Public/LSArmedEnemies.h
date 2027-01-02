@@ -29,7 +29,9 @@ public:
     UPROPERTY(Config) float StaggerSeconds = .85f;
     UPROPERTY(Config) float Damage = 1.f;
     void FindSteel(class ACharacter* Player,uint64 Swing,const struct FLSBladeArc& Arc,
-                   double From,double To,struct FLSSteelImpact& Out);
+                   double From,double To,struct FLSSteelImpact& Out,
+                   double GuardFrom=0.,double GuardTo=0.,double PlayerPhase=0.,double PlayerDuration=0.,
+                   double PlayerOpen=0.,double PlayerClose=0.);
     bool CommitSteel(class ACharacter* Player,const struct FLSSteelImpact& Hit,double PlayerPhase);
 private:
     void AfterActors(UWorld* World,ELevelTick TickType,float DeltaSeconds);

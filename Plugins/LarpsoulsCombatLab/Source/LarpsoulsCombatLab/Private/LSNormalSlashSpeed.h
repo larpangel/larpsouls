@@ -1,13 +1,22 @@
 #pragma once
 #include "CoreMinimal.h"
 #include "HAL/IConsoleManager.h"
+#include "larpsouls/clash_timing.hpp"
 // Experimental playtest only. Snapshot the speed when a montage starts;
 // normalized hit windows remain tied to the authored clip phase.
 inline TAutoConsoleVariable<float> GLSNormalSlashSpeed(
-    TEXT("ls.SlashSpeed"), 0.65f,
+    TEXT("ls.SlashSpeed"), 0.60f,
     TEXT("Normal player slash and all armed enemy swing play rate. 1 restores original speed; range 0.35-1.5."));
 inline float LSNormalSlashSpeed()
 {
     const float Rate=GLSNormalSlashSpeed.GetValueOnGameThread();
     return FMath::IsFinite(Rate) ? FMath::Clamp(Rate,0.35f,1.5f) : 1.f;
+}
+
+inline TAutoConsoleVariable<int32> GLSClashLeadMs(
+    TEXT("ls.ClashLeadMs"), 140,
+    TEXT("Steel-only lead before each committed damage window, 0 restores strict window. 0-250ms."));
+inline double LSClashOpen(double Open,double Duration)
+{
+    return larpsouls::combat::clash_open(Open,Duration,GLSClashLeadMs.GetValueOnGameThread());
 }
