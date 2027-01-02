@@ -5,6 +5,9 @@
 
 class AActor;
 class UAnimMontage;
+enum class ELSChargeInputMode : uint8;
+enum class ELSChargeButton : uint8 { Left, Right, SkillKey };
+namespace larpsouls::combat { struct Intent; }
 struct FLSTechniqueRuntime;
 struct FLSTechniqueRuntimeDeleter { void operator()(FLSTechniqueRuntime* Ptr) const; };
 
@@ -38,6 +41,8 @@ struct FLSTechniqueTuning
     int32 FullChargeMS=1200;
     UPROPERTY(EditAnywhere,BlueprintReadWrite,Category="Charge")
     bool bReleaseLeftOnly=false;
+    UPROPERTY(EditAnywhere,BlueprintReadWrite,Category="Charge",meta=(ClampMin="1",ClampMax="1000"))
+    int32 HoldChargeThresholdMS=140;
     UPROPERTY(EditAnywhere,BlueprintReadWrite,Category="Parry",meta=(ClampMin="0"))
     int32 ParryTapMaximumMS=250;
     // Directional evade preset, freely tunable before enabling.
@@ -80,6 +85,15 @@ public:
     void DisableExperiment();
     UFUNCTION(BlueprintCallable,Category="Larpsouls|Technique")
     void FeedMouseEdge(bool bLeft,bool bPressed);
+    UFUNCTION(BlueprintCallable,Category="Larpsouls|Technique")
+    void FeedSkillKeyEdge(bool bPressed);
+    // Native arena adapter uses the same router with eligibility checked at
+    // press, held threshold and release; no queued gesture during recovery.
+    void FeedChargeButton(ELSChargeButton Button,bool bPressed,bool bCanAct);
+    UFUNCTION(BlueprintCallable,Category="Larpsouls|Technique")
+    void AdvanceChargeInput(bool bCanAct);
+    bool SetChargeInputMode(ELSChargeInputMode Mode);
+    void ResetChargeInputAfterFlush();
     // Bind ONE Enhanced Input action (default Shift); X=right, Y=forward,
     // sampled from the current movement input. bCanAct includes game-specific
     // attack, stun, death and menu gates. No other dodge plugin or polling.
@@ -117,6 +131,7 @@ public:
     UPROPERTY(BlueprintAssignable,Category="Larpsouls|Events") FLSBoundarySignal OnTechniqueBoundary;
     UPROPERTY(BlueprintAssignable,Category="Larpsouls|Events") FLSCombatSignal OnExperimentDisabled;
 private:
+    void HandleChargeIntent(const larpsouls::combat::Intent& Intent);
     void DrainBoundaries();
     void CancelEvadeMotion();
     TUniquePtr<FLSTechniqueRuntime,FLSTechniqueRuntimeDeleter> Runtime;
