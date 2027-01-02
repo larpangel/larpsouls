@@ -658,7 +658,10 @@ void ULSArenaBridge::Tick(float DeltaTime)
             if(State->ChargeMode==ELSChargeInputMode::LegacyChord)
                 for(int i=0;i+1<Q.Num();++i)
                     if(Q[i].Button==ELSChargeButton::Left&&Q[i].bDown&&Q[i+1].Button==ELSChargeButton::Right&&Q[i+1].bDown)Q.Swap(i,i+1);
-            Technique->AdvanceChargeInput(CanMobility());
+            // HoldLeft handles real releases before checking recovery. A
+            // release on the first ready frame must not cue a stale charge.
+            const bool HoldLeft=State->ChargeMode==ELSChargeInputMode::HoldLMB;
+            if(!HoldLeft)Technique->AdvanceChargeInput(CanMobility());
             for(const auto& E:Q)
             {
                 if(E.Button==ELSChargeButton::Right)
@@ -669,6 +672,11 @@ void ULSArenaBridge::Tick(float DeltaTime)
                 Technique->FeedChargeButton(E.Button,E.bDown,CanMobility());
                 if(E.Button==ELSChargeButton::Left&&!E.bDown&&State->bNormalHeld)
                 {Call(C,TEXT("touchcomboattackend"));State->bNormalHeld=false;}
+            }
+            if(HoldLeft&&!State->bChargeCancelPending)
+            {
+                if(State->Defense.held()&&PC->IsInputKeyDown(EKeys::LeftMouseButton))EndDefense();
+                Technique->AdvanceChargeInput(CanMobility());
             }
             Q.Reset();
         }
