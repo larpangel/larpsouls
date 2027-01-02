@@ -497,6 +497,16 @@ double ULSArenaBridge::TimedParryRadius(const ACharacter* Player,double SampleAt
     return larpsouls::combat::adaptive_guard::parry_radius(State->Defense.elapsed(SampleAt),Rules.perfect_seconds,
         Regular,ULSOptionsLibrary::LoadOptions().ParryAssistRadiusCM,Available);
 }
+bool ULSArenaBridge::CanContinueSteelGuard(AActor* Attacker,ACharacter* Defender,double Press) const
+{
+    if(Press<0.||!IsAdaptiveGuardActive(Defender)||!Technique||Technique->IsEvadeBusy()||
+       !Controller.IsValid()||!CanMobility()||!Living(Attacker)||!FMath::IsNearlyEqual(GuardPressAt(Defender),Press,1.e-5))return false;
+    const FVector Dir=(Attacker->GetActorLocation()-Defender->GetActorLocation()).GetSafeNormal2D();
+    const FVector Forward=FRotator(0,Controller->GetControlRotation().Yaw,0).Vector();
+    return State->Defense.classify(GetWorld()->GetTimeSeconds(),FVector::DotProduct(Forward,Dir),
+        State->DefenseRules)==SwordDefenseResult::Block;
+}
+
 float ULSArenaBridge::ResolveIncomingSword(AActor* Attacker,AActor* Defender,const FVector& ContactPoint,bool bConfirmedSteel,double ContactAt,bool bTimedAssist)
 {
     if(!State||!Technique||Defender!=Pawn.Get()||!Living(Attacker)||Attacker==Defender||
@@ -1269,8 +1279,8 @@ void ULSArenaBridge::UpdateSlash(float DeltaTime)
     auto CommitContact=[&]()
     {
         if(DeflectionHandled)return false;
-        if(!ValidSteelMotion||GuardAt>1.||!Armed||!Armed->CommitSteel(Pawn.Get(),Steel,GuardPosition))return false;
-        if(Armed->SoftSteelDeflection())
+        if(!ValidSteelMotion||GuardAt>1.||!Armed||!Armed->CommitSteel(Pawn.Get(),Steel,GuardPosition,!Steel.bRebound))return false;
+        if(Armed->SoftSteelDeflection()&&!Steel.bRebound)
         {
             DeflectionHandled=true;
             SteelFeedback(Steel.Attacking,Steel.Point);

@@ -477,7 +477,12 @@ protected:
                     const double Error=FVector::Dist(Achieved.GetLocation(),Candidate.Hand.GetLocation());
                     const double Fit=Candidate.bHighDiagonal?FVector::DotProduct(D,Candidate.VisualDir.GetSafeNormal()):0.;
                     const double HeightError=Candidate.bHighDiagonal?FMath::Max(0.,FVector::DotProduct(Candidate.Hand.GetLocation()-Achieved.GetLocation(),Candidate.VisualUp.GetSafeNormal())):0.;
-                    const double Score=Candidate.bHighDiagonal?ag::high_guard_pose_score(Gap,Error,Dot,Fit,HeightError):Wide?ag::guard_pose_score(Gap,Error,Dot):Gap+.08*Error;
+                    double Score=Candidate.bHighDiagonal?ag::high_guard_pose_score(Gap,Error,Dot,Fit,HeightError):Wide?ag::guard_pose_score(Gap,Error,Dot):Gap+.08*Error;
+                    if(Candidate.ForecastPhase>=0.)
+                        Score=larpsouls::steel_assist::guardCost(
+                            {V(Grip.TransformPosition(GuardSearchBase)),V(Grip.TransformPosition(GuardSearchTip))},
+                            {V(Candidate.EnemyBase),V(Candidate.EnemyTip)},
+                            {V(Candidate.NextBase),V(Candidate.NextTip)},Candidate.ForecastPhase,Score-Gap);
                     if(Score<Best){Best=Score;Pick=Candidate.Hand;BestGap=Gap;BestAngle=FMath::RadiansToDegrees(FMath::Acos(FMath::Clamp(Dot,0.,1.)));BestFit=Fit;BestHeightError=HeightError;}
                 }
                 GuardChoice=Pick;bGuardChoiceMade=true;GuardChoiceBlend=0.f;

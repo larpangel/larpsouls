@@ -77,7 +77,7 @@ struct FLSSteelImpact
 {
     TWeakPtr<FLSArmedBot> Bot;
     uint64 Serial=0;
-    bool Attacking=false,bTimedAssist=false;
+    bool Attacking=false,bTimedAssist=false,bRebound=false,bMargin=false;
     double Time=2.,EnemyPhase=-1.,BacktrackMs=0.;
     FTransform HandA=FTransform::Identity,HandB=FTransform::Identity;
     FVector Point=FVector::ZeroVector,Normal=FVector::ZeroVector;

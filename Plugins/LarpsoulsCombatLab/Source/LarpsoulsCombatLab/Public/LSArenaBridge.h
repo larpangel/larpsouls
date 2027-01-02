@@ -36,6 +36,7 @@ public:
     virtual TStatId GetStatId() const override;
     virtual bool IsTickableWhenPaused() const override { return true; }
     virtual void Deinitialize() override;
+    bool CanContinueSteelGuard(AActor* Attacker,ACharacter* Defender,double Press) const;
     // Call exactly once for a validated incoming sword contact, before damage.
     float ResolveIncomingSword(AActor* Attacker,AActor* Defender,const FVector& ContactPoint,bool bConfirmedSteel=false,double ContactAt=-1.,bool bTimedAssist=false);
     double TimedParryRadius(const ACharacter* Player,double SampleAt,double Regular) const;

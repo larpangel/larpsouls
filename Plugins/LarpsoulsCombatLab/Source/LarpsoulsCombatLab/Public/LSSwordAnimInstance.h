@@ -6,7 +6,10 @@
 class UAnimSequence;
 class USkeletalMeshComponent;
 class FLSSwordPoseProxy;
-struct FLSGuardPoseCandidate { FTransform Hand=FTransform::Identity; FVector EnemyBase=FVector::ZeroVector,EnemyTip=FVector::ZeroVector; bool bWide=false,bHighDiagonal=false; FVector VisualDir=FVector::ZeroVector,VisualUp=FVector::ZeroVector; };
+struct FLSGuardPoseCandidate { FTransform Hand=FTransform::Identity; FVector EnemyBase=FVector::ZeroVector,EnemyTip=FVector::ZeroVector; bool bWide=false,bHighDiagonal=false; FVector VisualDir=FVector::ZeroVector,VisualUp=FVector::ZeroVector;
+    FVector NextBase=FVector::ZeroVector,NextTip=FVector::ZeroVector;
+    double ForecastPhase=-1.;
+};
 
 // Native, original sword locomotion graph; no dependency on the template boxing graph.
 UCLASS(Transient)
