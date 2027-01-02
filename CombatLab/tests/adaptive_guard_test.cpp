@@ -74,7 +74,7 @@ int main(){
     const auto legacy=a::pose_tuning(false),responsive=a::pose_tuning(true);
     assert(legacy.shift==22.&&legacy.turn==20.&&legacy.follow==16.);
     assert(responsive.shift==50.&&responsive.turn==60.&&responsive.shoulder<=72.);
-    assert(a::wide_pose_tuning().shoulder==92.&&a::wide_pose_tuning().wrist==72.);
+    assert(a::wide_pose_tuning().shoulder==110.&&a::wide_pose_tuning().wrist==95.);
     int response=0;
     for(double dt:{1./15.,1./30.,1./60.,1./120.,1./240.}){
         double elapsed=0.,oldTarget=0.,newTarget=0.,oldBlend=0.,newBlend=0.;
@@ -209,5 +209,16 @@ int main(){
         ++scoring;
     }
     std::printf("virtual guard orientation scoring checks=%d\n",scoring);
+    int silhouettes=0;
+    for(int i=0;i<100000;++i){
+        const double gap=80.*q(rng),err=40.*q(rng),dot=q(rng),fit=2.*q(rng)-1.,height=25.*q(rng);
+        const double best=a::high_guard_pose_score(gap,err,dot,1.,0.);
+        const double score=a::high_guard_pose_score(gap,err,dot,fit,height);
+        assert(best<=score&&std::isfinite(score));
+        assert(a::high_guard_pose_score(gap,err,dot,fit,height+1.)>=score);
+        assert(a::high_guard_pose_score(gap,err,dot,std::min(1.,fit+.1),height)<=score);
+        ++silhouettes;
+    }
+    std::printf("high diagonal virtual silhouette checks=%d\n",silhouettes);
     std::printf("adaptive outcomes=%d selection=%d bounded offsets=%d timing=%d virtual gap checks=%d and 6 fixed state checks\n",outcomes,selection,offsets,timing,geometry);
 }

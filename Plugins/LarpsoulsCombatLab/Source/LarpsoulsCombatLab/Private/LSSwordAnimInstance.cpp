@@ -444,7 +444,7 @@ protected:
                 namespace c=larpsouls::contact;
                 const auto V=[](const FVector& P){return c::V{P.X,P.Y,P.Z};};
                 namespace ag=larpsouls::combat::adaptive_guard;
-                double Best=1.e20,BestGap=1.e20,BestAngle=0.;FTransform Pick=GuardAssistGoal;
+                double Best=1.e20,BestGap=1.e20,BestAngle=0.,BestFit=0.,BestHeightError=0.;FTransform Pick=GuardAssistGoal;
                 const bool Wide=GuardSearch[0].bWide;
                 // Select on the fully raised authored guard, rather than the
                 // transitional partial pose that will no longer exist at impact.
@@ -466,11 +466,13 @@ protected:
                     const FVector E=(Candidate.EnemyTip-Candidate.EnemyBase).GetSafeNormal();
                     const double Dot=FMath::Abs(FVector::DotProduct(D,E));
                     const double Error=FVector::Dist(Achieved.GetLocation(),Candidate.Hand.GetLocation());
-                    const double Score=Wide?ag::guard_pose_score(Gap,Error,Dot):Gap+.08*Error;
-                    if(Score<Best){Best=Score;Pick=Candidate.Hand;BestGap=Gap;BestAngle=FMath::RadiansToDegrees(FMath::Acos(FMath::Clamp(Dot,0.,1.)));}
+                    const double Fit=Candidate.bHighDiagonal?FVector::DotProduct(D,Candidate.VisualDir.GetSafeNormal()):0.;
+                    const double HeightError=Candidate.bHighDiagonal?FMath::Max(0.,FVector::DotProduct(Candidate.Hand.GetLocation()-Achieved.GetLocation(),Candidate.VisualUp.GetSafeNormal())):0.;
+                    const double Score=Candidate.bHighDiagonal?ag::high_guard_pose_score(Gap,Error,Dot,Fit,HeightError):Wide?ag::guard_pose_score(Gap,Error,Dot):Gap+.08*Error;
+                    if(Score<Best){Best=Score;Pick=Candidate.Hand;BestGap=Gap;BestAngle=FMath::RadiansToDegrees(FMath::Acos(FMath::Clamp(Dot,0.,1.)));BestFit=Fit;BestHeightError=HeightError;}
                 }
                 GuardChoice=Pick;bGuardChoiceMade=true;GuardChoiceBlend=0.f;
-                UE_LOG(LogTemp,Log,TEXT("LSGuardPoseSearch: %d candidates best achieved score=%.2f gap=%.2f crossAngle=%.1f"),GuardSearch.Num(),Best,BestGap,BestAngle);
+                UE_LOG(LogTemp,Log,TEXT("LSGuardPoseSearch: %d candidates best achieved score=%.2f gap=%.2f crossAngle=%.1f highDiagonal=%d visualFit=%.3f heightError=%.1f"),GuardSearch.Num(),Best,BestGap,BestAngle,int32(GuardSearch[0].bHighDiagonal),BestFit,BestHeightError);
             }
             FPoseContext Corrected(Output);Corrected=Output;
             FTransform Reached;

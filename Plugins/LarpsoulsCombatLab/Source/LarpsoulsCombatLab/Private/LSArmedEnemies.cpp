@@ -408,6 +408,29 @@ bool BuildGuardSearch(ACharacter* Defender,ULSSwordAnimInstance* Graph,const FTr
         const auto Near=c::segments(V(A),V(Z),V(EA),V(EZ));
         const FVector Axis=(EZ-EA).GetSafeNormal(),Dir=(Z-A).GetSafeNormal();
         if(Axis.IsNearlyZero()||Dir.IsNearlyZero())continue;
+        if(Wide&&Mesh->GetBoneIndex(TEXT("upperarm_r"))!=INDEX_NONE)
+        {
+            // User-selected high diagonal A guard silhouette, in avatar space.
+            // All rotations are solved through the game mannequin's arm bones.
+            const FRotator Facing(0.,Defender->GetControlRotation().Yaw,0.);
+            const FVector Forward=Facing.Vector(),Right=FRotationMatrix(Facing).GetUnitAxis(EAxis::Y),Up=FVector::UpVector;
+            const FVector Shoulder=Mesh->GetSocketLocation(TEXT("upperarm_r"));
+            for(double Height:{14.,30.})for(double Ahead:{20.,34.})for(double Down:{.65,1.05})
+            {
+                const FVector Style=(-Right*.85-Up*Down+Forward*.16).GetSafeNormal();
+                const FQuat Turn=FQuat::FindBetweenNormals(Dir,Style).GetNormalized();
+                const FVector Wrist=Shoulder+Up*Height+Forward*Ahead+Right*8.;
+                const FTransform Goal((Turn*Hand.GetRotation()).GetNormalized(),Wrist,Hand.GetScale3D());
+                if(Goal.ContainsNaN())continue;
+                const auto CG=Attachment*Goal;
+                const auto Pair=c::segments(V(CG.TransformPosition(S->BladeBaseLocal)),V(CG.TransformPosition(S->BladeTipLocal)),V(EA),V(EZ));
+                const double Gap=(Pair.a-Pair.b).length();
+                Plans.Add({Goal.GetRelativeTransform(Space),Space.InverseTransformPosition(EA),Space.InverseTransformPosition(EZ),
+                    true,true,Space.InverseTransformVectorNoScale(Style),Space.InverseTransformVectorNoScale(Up)});
+                if(Gap<Best){Best=Gap;Fallback=Goal;}
+            }
+            continue;
+        }
         // Search both sides of the avatar's blade silhouette. A single
         // projected orientation was biased toward the original guard clip.
         FVector Desired=FVector::VectorPlaneProject(Dir,Axis).GetSafeNormal();
@@ -439,7 +462,7 @@ bool BuildGuardSearch(ACharacter* Defender,ULSSwordAnimInstance* Graph,const FTr
             }
         }
     }
-    return !Plans.IsEmpty()&&Best<85.;
+    return !Plans.IsEmpty()&&(Wide||Best<85.);
 }
 
 void Sample(FLSArmedBot& B,ACharacter* Player,const FDamageCall& Call,const larpsouls::enemy::Rules& R,
@@ -1499,7 +1522,7 @@ void ULSArmedEnemies::PreparePlayerGuard(ACharacter* Player,float DeltaSeconds)
         const double D=(P.a-P.b).length();
         if(D<BestGap){BestGap=D;Pair=P;EnemyAxis=(Z-A).GetSafeNormal();}
     }
-    if(BestGap<=Tuning.gap&&!EnemyAxis.IsNearlyZero())
+    if((BestGap<=Tuning.gap||(B.Graph->SteelClip()&&B.Graph->SteelClip()->GetFName()==TEXT("GS_Attack_A_Fast")))&&!EnemyAxis.IsNearlyZero())
     {
         const FVector CurrentDir=(Tip-Base).GetSafeNormal();
         const FVector Desired=(CurrentDir-EnemyAxis*FVector::DotProduct(CurrentDir,EnemyAxis)).GetSafeNormal();
