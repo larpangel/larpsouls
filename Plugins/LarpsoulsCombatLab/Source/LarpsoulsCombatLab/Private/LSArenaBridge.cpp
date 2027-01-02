@@ -29,6 +29,9 @@
 #include "GameFramework/PlayerController.h"
 #include "UObject/UnrealType.h"
 #include "UnrealClient.h"
+#include "DrawDebugHelpers.h"
+#include "HAL/IConsoleManager.h"
+#include "Components/PrimitiveComponent.h"
 
 using namespace larpsouls::combat;
 namespace {
@@ -84,6 +87,131 @@ void Hint(const FString& Text,FColor Color=FColor::Silver)
 }
 struct FMouseEdge { bool bLeft,bDown; };
 struct FTrailSample { FVector Base,Tip; float Age; bool bSkill; };
+
+// Diagnostics are per swing and observational only. Snapshot the mode when
+// an attack starts so activating a console variable mid-swing cannot create
+// misleading partial counts. No game debug output in shipping/test builds.
+#if !(UE_BUILD_SHIPPING || UE_BUILD_TEST)
+TAutoConsoleVariable<int32> CVarLSBladeDiagnostics(
+    TEXT("ls.BladeDiagnostics"),0,
+    TEXT("Blade trace diagnostics: 0 off, 1 summaries, 2 draw, 3 draw + limited read-only all-object probe. Applies next swing."),
+    ECVF_Default);
+#endif
+int32 BladeDiagMode()
+{
+#if !(UE_BUILD_SHIPPING || UE_BUILD_TEST)
+    return FMath::Clamp(CVarLSBladeDiagnostics.GetValueOnGameThread(),0,3);
+#else
+    return 0;
+#endif
+}
+enum class EBladeDiagReason : uint8
+{
+    Invalid,Self,Dedup,UnknownClass,MissingHP,Dead,BodyBlocked,GripBlocked,DispatchRejected,Accepted,ProbeExcluded,ProbeOther,Count
+};
+const TCHAR* BladeReasonName(EBladeDiagReason R)
+{
+    switch(R)
+    {
+        case EBladeDiagReason::Invalid:return TEXT("invalid");
+        case EBladeDiagReason::Self:return TEXT("self");
+        case EBladeDiagReason::Dedup:return TEXT("dedup");
+        case EBladeDiagReason::UnknownClass:return TEXT("unknownClass");
+        case EBladeDiagReason::MissingHP:return TEXT("missingHP");
+        case EBladeDiagReason::Dead:return TEXT("dead");
+        case EBladeDiagReason::BodyBlocked:return TEXT("bodyBlocked");
+        case EBladeDiagReason::GripBlocked:return TEXT("gripBlocked");
+        case EBladeDiagReason::DispatchRejected:return TEXT("dispatchRejected");
+        case EBladeDiagReason::Accepted:return TEXT("accepted");
+        case EBladeDiagReason::ProbeExcluded:return TEXT("probeExcluded");
+        case EBladeDiagReason::ProbeOther:return TEXT("probeOther");
+        default:return TEXT("unknown");
+    }
+}
+TOptional<double> BladeHP(AActor* Actor)
+{
+    if(!IsValid(Actor))return {};
+    if(const auto* P=CastField<FNumericProperty>(Property(Actor,TEXT("currenthp"))))
+    {
+        const void* V=P->ContainerPtrToValuePtr<void>(Actor);
+        return TOptional<double>(P->IsFloatingPoint()?P->GetFloatingPointPropertyValue(V):static_cast<double>(P->GetSignedIntPropertyValue(V)));
+    }
+    return {};
+}
+FString BladeHPText(TOptional<double> HP){return HP.IsSet()?FString::Printf(TEXT("%.2f"),HP.GetValue()):TEXT("n/a");}
+FString HitComponentDescription(const FHitResult& Hit)
+{
+    const auto* C=Hit.GetComponent();
+    return C?FString::Printf(TEXT("%s object=%d collision=%d profile=%s"),*C->GetName(),
+        static_cast<int32>(C->GetCollisionObjectType()),static_cast<int32>(C->GetCollisionEnabled()),*C->GetCollisionProfileName().ToString()):TEXT("n/a");
+}
+struct FBladeDiag
+{
+    int32 Mode=0,Frames=0,Poses=0,ActiveFrames=0,ClosedFrames=0,RepeatedFrames=0,MissingPrevious=0,InvalidPose=0,
+        Discontinuities=0,BudgetSkips=0,Samples=0,EmptySamples=0,Candidates=0,InitialOverlaps=0,ProbeSamples=0,Drawn=0;
+    int32 Counts[static_cast<int32>(EBladeDiagReason::Count)]={};
+    int32 ExamplesByReason[static_cast<int32>(EBladeDiagReason::Count)]={};
+    int32 QueriedFrames=0;
+    double MinDt=1.e9,MaxDt=0.,LastDt=0.,LastPos=0.,FirstActive=1.,LastActive=0.,ClipSeconds=0.,QueriedSeconds=0.,ClipLength=0.,MaxTravel=0.,MaxPoseAngle=0.,MaxActorTravel=0.;
+    FString ClipName;
+    const TCHAR* StopReason=TEXT("unspecified");
+    TArray<FString> Examples;
+    TSet<FString> ExampleKeys;
+    TSet<uint32> CandidateActorIds;
+    TArray<FString> Accepted;
+
+    void Frame(float Dt)
+    {
+        if(!Mode)return;
+        ++Frames;
+        if(FMath::IsFinite(Dt)){LastDt=Dt;MinDt=FMath::Min(MinDt,static_cast<double>(Dt));MaxDt=FMath::Max(MaxDt,static_cast<double>(Dt));}
+    }
+    void Note(EBladeDiagReason Reason,const FHitResult& Hit,double Pos,const FVector& Point,const FString& Detail=FString())
+    {
+        if(!Mode)return;
+        ++Counts[static_cast<int32>(Reason)];
+        const AActor* Actor=Hit.GetActor();
+        const FString Key=FString::Printf(TEXT("%s:%s"),BladeReasonName(Reason),Actor?*Actor->GetName():TEXT("none"));
+        // Keep one example per actor/reason, bounded per swing. Accepted
+        // targets are retained separately so dedup can never hide them.
+        auto& Out=Reason==EBladeDiagReason::Accepted?Accepted:Examples;
+        const int32 Limit=Reason==EBladeDiagReason::Accepted?8:12;
+        const int32 ReasonIndex=static_cast<int32>(Reason);
+        if(Out.Num()>=Limit||ExampleKeys.Contains(Key)||(Reason!=EBladeDiagReason::Accepted&&ExamplesByReason[ReasonIndex]>=1))return;
+        ++ExamplesByReason[ReasonIndex];ExampleKeys.Add(Key);
+        Out.Add(FString::Printf(TEXT("%s target=%s class=%s component=%s pos=%.4f montageSec=%.4f frameMs=%.2f initial=%d chosen=%s impact=%s location=%s %s"),
+            BladeReasonName(Reason),Actor?*Actor->GetName():TEXT("none"),Actor?*Actor->GetClass()->GetName():TEXT("none"),
+            *HitComponentDescription(Hit),Pos,Pos*ClipLength,LastDt*1000.,Hit.bStartPenetrating?1:0,*Point.ToCompactString(),
+            *Hit.ImpactPoint.ToCompactString(),*Hit.Location.ToCompactString(),*Detail));
+    }
+    void Draw(const UWorld* World,const FVector& Base,const FVector& Tip,float Radius,FColor Color)
+    {
+#if !(UE_BUILD_SHIPPING || UE_BUILD_TEST)
+        if(Mode<2||Drawn>=160||!World)return;
+        ++Drawn;
+        const FVector Delta=Tip-Base;
+        const FVector Direction=Delta.GetSafeNormal();
+        if(!Direction.IsNearlyZero())DrawDebugCapsule(World,(Base+Tip)*.5,static_cast<float>(Delta.Size()*.5)+Radius,
+            Radius,FQuat::FindBetweenNormals(FVector::UpVector,Direction),Color,false,1.5f,0,.5f);
+#else
+        (void)World;(void)Base;(void)Tip;(void)Radius;(void)Color;
+#endif
+    }
+    void Summary(bool bSkill,double Open,double Close,double Duration,float Radius) const
+    {
+        if(!Mode)return;
+        FString Reasons;
+        for(int32 I=0;I<static_cast<int32>(EBladeDiagReason::Count);++I)
+            Reasons+=FString::Printf(TEXT(" %s=%d"),BladeReasonName(static_cast<EBladeDiagReason>(I)),Counts[I]);
+        UE_LOG(LogTemp,Log,TEXT("LSBladeDiag: %s clip=%s stop=%s duration=%.3fs window=[%.3f,%.3f] observed=[%.3f,%.3f] clipped=%.4fs queried=%.4fs lastPos=%.4f radius=%.1f frames=%d poses=%d dtMs=[%.2f,%.2f] activeFrames=%d queriedFrames=%d closedFrames=%d repeat=%d missingPrevious=%d invalidPose=%d discontinuity=%d budget=%d travelMax=%.1f angleMax=%.1f actorTravelMax=%.1f samples=%d empty=%d candidates=%d uniqueCandidateActors=%d initial=%d probe=%d drawn=%d%s"),
+            bSkill?TEXT("skill"):TEXT("normal"),*ClipName,StopReason,Duration,Open,Close,ActiveFrames?FirstActive:0.,LastActive,
+            ClipSeconds,QueriedSeconds,LastPos,Radius,Frames,Poses,MinDt==1.e9?0.:MinDt*1000.,MaxDt*1000.,ActiveFrames,QueriedFrames,ClosedFrames,
+            RepeatedFrames,MissingPrevious,InvalidPose,Discontinuities,BudgetSkips,MaxTravel,MaxPoseAngle,MaxActorTravel,
+            Samples,EmptySamples,Candidates,CandidateActorIds.Num(),InitialOverlaps,ProbeSamples,Drawn,*Reasons);
+        for(const auto& Entry:Accepted)UE_LOG(LogTemp,Log,TEXT("LSBladeDiag: %s"),*Entry);
+        for(const auto& Entry:Examples)UE_LOG(LogTemp,Log,TEXT("LSBladeDiag: %s"),*Entry);
+    }
+};
 }
 struct FLSArenaRuntime
 {
@@ -100,6 +228,7 @@ struct FLSArenaRuntime
     double SwingDuration=0.,ActiveOpen=0.,ActiveClose=0.;
     FVector BladeBaseLocal=FVector(0,0,13),BladeTipLocal=FVector(0,0,90);
     float SweepRadius=5.f;
+    FBladeDiag BladeDiag;
     TWeakObjectPtr<UAnimMontage> AttackMontage,GuardMontage;
     bool bGuardCharging=false,bEnergyActive=false,bRotationOverride=false,bOldOrient=false,bOldUseYaw=false;
     TArray<FTrailSample> TrailSamples;
@@ -294,7 +423,7 @@ void ULSArenaBridge::ClearInputs()
     if(!State)return;
     if(Technique)Technique->ResetAfterInputFlush();
     State->Mouse.Reset();State->Sprint.reset_after_input_flush();
-    State->bCharging=false;StopSlash();StopGuard();State->TrailSamples.Reset();UpdateTrail(0.f);UpdateSword(0.f);
+    State->bCharging=false;State->BladeDiag.StopReason=TEXT("input_flush");StopSlash();StopGuard();State->TrailSamples.Reset();UpdateTrail(0.f);UpdateSword(0.f);
     State->Lock.clear();State->Target.Reset();
     if(State->bNormalHeld){Call(Pawn.Get(),TEXT("touchcomboattackend"));State->bNormalHeld=false;}
     UpdateSprint(0.f);
@@ -429,6 +558,8 @@ bool ULSArenaBridge::StartSlash(bool bSkill,float Fraction)
     UAnimMontage* Montage=Anim->PlaySlotAnimationAsDynamicMontage(Sequence,State->bSwordV5?ULSSwordAnimInstance::SwordSlot:S->AnimationSlot,.04f,.08f,Sequence->GetPlayLength()/Duration,1,0.f,0.f);
     if(!Montage)return false;
     State->AttackMontage=Montage;State->bSkillSwing=bSkill;State->SkillFraction=Fraction;
+    State->BladeDiag=FBladeDiag{};State->BladeDiag.Mode=BladeDiagMode();
+    if(State->BladeDiag.Mode){State->BladeDiag.ClipName=Sequence->GetPathName();State->BladeDiag.ClipLength=Montage->GetPlayLength();}
     if(auto* A=Cast<ULSSwordAnimInstance>(Anim))A->SetCombatVisualState(State->bSprintActive,false,true);
     State->SwingDuration=Duration;State->ActiveOpen=Open;State->ActiveClose=Close;
     State->BladeBaseLocal=S->BladeBaseLocal;State->BladeTipLocal=S->BladeTipLocal;
@@ -464,6 +595,36 @@ void ULSArenaBridge::StopSlash()
         Mesh->bEnableUpdateRateOptimizations=State->bOldUpdateRateOptimization;
     }
     State->SwingMesh.Reset();
+    State->BladeDiag.Summary(State->bSkillSwing,State->ActiveOpen,State->ActiveClose,State->SwingDuration,State->SweepRadius);
+    if(State->BladeDiag.Mode&&State->BladeDiag.Counts[static_cast<int32>(EBladeDiagReason::Accepted)]==0&&Pawn.IsValid()&&GetWorld())
+    {
+        // No successful dispatch: show a few nearby expected/name-matching
+        // actors and their real query profiles, even if the gameplay mask
+        // or disabled collision prevented them from appearing in Hits.
+        int32 Reported=0;
+        for(TActorIterator<AActor> It(GetWorld());It&&Reported<6;++It)
+        {
+            AActor* Candidate=*It;
+            if(!IsValid(Candidate)||Candidate==Pawn.Get()||FVector::Dist(Candidate->GetActorLocation(),Pawn->GetActorLocation())>350.)continue;
+            const FString Class=Candidate->GetClass()->GetName();
+            if(!HasClass(Candidate,TEXT("BP_CombatEnemy_C"))&&!HasClass(Candidate,TEXT("BP_Combat_DamageableBox_C"))&&
+               !Class.Contains(TEXT("Damageable"))&&!Candidate->GetName().Contains(TEXT("Damageable")))continue;
+            ++Reported;
+            TArray<UPrimitiveComponent*> Components;Candidate->GetComponents<UPrimitiveComponent>(Components);
+            FString Profiles;
+            for(int32 I=0;I<Components.Num()&&I<4;++I)
+            {
+                const auto* C=Components[I];if(!IsValid(C))continue;
+                Profiles+=FString::Printf(TEXT(" {%s object=%d enabled=%d profile=%s bounds=%s extent=%s}"),*C->GetName(),
+                    static_cast<int32>(C->GetCollisionObjectType()),static_cast<int32>(C->GetCollisionEnabled()),
+                    *C->GetCollisionProfileName().ToString(),*C->Bounds.Origin.ToCompactString(),*C->Bounds.BoxExtent.ToCompactString());
+            }
+            UE_LOG(LogTemp,Log,TEXT("LSBladeDiag: nearby target=%s class=%s distance=%.1f hp=%s primitives=%d%s"),
+                *Candidate->GetName(),*Class,FVector::Dist(Candidate->GetActorLocation(),Pawn->GetActorLocation()),
+                *BladeHPText(BladeHP(Candidate)),Components.Num(),*Profiles);
+        }
+    }
+    State->BladeDiag.Mode=0;
     if(State->ArcMax>=State->ArcMin)UE_LOG(LogTemp,Log,TEXT("LSArena: measured blade yaw span %.1f..%.1f deg"),State->ArcMin,State->ArcMax);
     if(State->ArcSamples>0)UE_LOG(LogTemp,Log,TEXT("LSArena: active blade path (clipped/interpolated) samples=%d base width %.1f cm tip width %.1f cm tip forward %.1f..%.1f cm"),State->ArcSamples,State->BaseMaxY-State->BaseMinY,State->TipMaxY-State->TipMinY,State->TipMinX,State->TipMaxX);
     State->ArcSamples=0;State->ArcMin=180.f;State->ArcMax=-180.f;
@@ -504,7 +665,8 @@ void ULSArenaBridge::TechniqueBoundary(ELSCombatEvent Kind,int64 ActionID)
     // A closed-but-normally-finished active window may still have an
     // unobserved tail in the next rendered pose. Cancellation is different:
     // never process a historical segment from an interrupted skill.
-    if(Kind==ELSCombatEvent::Cancelled&&State&&State->bSkillSwing&&State->AttackMontage.IsValid())StopSlash();
+    if(Kind==ELSCombatEvent::Cancelled&&State&&State->bSkillSwing&&State->AttackMontage.IsValid())
+    {State->BladeDiag.StopReason=TEXT("technique_cancelled");StopSlash();}
 }
 void ULSArenaBridge::SampleSlashAfterActors(UWorld* World,ELevelTick TickType,float DeltaTime)
 {
@@ -513,7 +675,7 @@ void ULSArenaBridge::SampleSlashAfterActors(UWorld* World,ELevelTick TickType,fl
     auto* VP=World->GetGameViewport();
     if(!AliveAndControlled()||(VP&&VP->Viewport&&!VP->Viewport->HasFocus()))
     {
-        StopSlash();
+        State->BladeDiag.StopReason=TEXT("focus_control_or_alive");StopSlash();
         return;
     }
     // Explicit post-actor sampling avoids an independent subsystem tick being
@@ -525,7 +687,9 @@ void ULSArenaBridge::UpdateSlash(float DeltaTime)
 {
     if(!State)return;
     if(!State->AttackMontage.IsValid()||!IsValid(Sword)||!Pawn.IsValid())
-    {if(State->bRotationOverride||State->SwingMesh.IsValid())StopSlash();return;}
+    {if(State->bRotationOverride||State->SwingMesh.IsValid()){State->BladeDiag.StopReason=TEXT("invalid_montage_sword_or_pawn");StopSlash();}return;}
+    auto& Diag=State->BladeDiag;
+    Diag.Frame(DeltaTime);
     auto* Mesh=State->SwingMesh.Get();
     auto* Anim=Mesh?Mesh->GetAnimInstance():nullptr;
     auto* Montage=State->AttackMontage.Get();
@@ -533,33 +697,57 @@ void ULSArenaBridge::UpdateSlash(float DeltaTime)
     if(!Anim||!Anim->Montage_IsPlaying(Montage)||!AliveAndControlled()||
        (State->bSwordV5&&Anim->GetCurrentActiveMontage()&&Anim->GetCurrentActiveMontage()!=Montage)||
        Mesh!=Pawn->GetMesh()||!Mesh->DoesSocketExist(S->HandSocket)||Montage->GetPlayLength()<=0.f)
-    {StopSlash();return;}
+    {Diag.StopReason=TEXT("montage_ended_interrupted_or_socket_invalid");StopSlash();return;}
 
     const double Position=Anim->Montage_GetPosition(Montage);
-    if(!FMath::IsFinite(Position)){State->bPreviousBladeValid=false;return;}
+    if(!FMath::IsFinite(Position)){if(Diag.Mode)++Diag.InvalidPose;State->bPreviousBladeValid=false;return;}
     const double Normalized=FMath::Clamp(Position/Montage->GetPlayLength(),0.,1.);
     // Read the evaluated socket directly, not an attached component that may
     // still have last frame's parent transform. Keep actual world movement.
     const FTransform Current=Sword->GetRelativeTransform()*Mesh->GetSocketTransform(S->HandSocket,RTS_World);
     const FTransform CurrentPawn=Pawn->GetActorTransform();
     if(Current.ContainsNaN()||CurrentPawn.ContainsNaN()||!FMath::IsFinite(Normalized))
-    {State->bPreviousBladeValid=false;return;}
+    {if(Diag.Mode)++Diag.InvalidPose;State->bPreviousBladeValid=false;return;}
+    if(Diag.Mode){++Diag.Poses;Diag.LastPos=Normalized;}
 
     const bool HadPrevious=State->bPreviousBladeValid;
     const FTransform Prev=State->PreviousBlade,PrevPawn=State->PreviousPawn;
     const double PreviousNormalized=State->PreviousNormalized;
     State->PreviousBlade=Current;State->PreviousPawn=CurrentPawn;
     State->PreviousNormalized=Normalized;State->bPreviousBladeValid=true;
-    if(!HadPrevious)return;
-    if(Normalized<PreviousNormalized){StopSlash();return;}
+    if(!HadPrevious){if(Diag.Mode)++Diag.MissingPrevious;return;}
+    if(Normalized<PreviousNormalized){Diag.StopReason=TEXT("montage_rewind");StopSlash();return;}
 
     const auto Interval=blade::clip(PreviousNormalized,Normalized,State->ActiveOpen,State->ActiveClose);
-    if(!Interval)return;
+    if(!Interval)
+    {
+        if(Diag.Mode)
+        {
+            const bool Repeated=Normalized==PreviousNormalized;
+            if(Repeated)++Diag.RepeatedFrames;else ++Diag.ClosedFrames;
+            Diag.Draw(GetWorld(),Current.TransformPosition(State->BladeBaseLocal),Current.TransformPosition(State->BladeTipLocal),
+                State->SweepRadius,Repeated?FColor(160,0,255):FColor(90,90,90));
+        }
+        return;
+    }
     const double PoseAngle=Prev.GetRotation().AngularDistance(Current.GetRotation());
     const double ActorTravel=FVector::Dist(PrevPawn.GetLocation(),CurrentPawn.GetLocation());
     const double PoseElapsed=(Normalized-PreviousNormalized)*State->SwingDuration;
+    if(Diag.Mode)
+    {
+        ++Diag.ActiveFrames;
+        Diag.FirstActive=FMath::Min(Diag.FirstActive,FMath::Lerp(PreviousNormalized,Normalized,Interval->begin));
+        Diag.LastActive=FMath::Max(Diag.LastActive,FMath::Lerp(PreviousNormalized,Normalized,Interval->end));
+        Diag.ClipSeconds+=(Interval->end-Interval->begin)*PoseElapsed;
+        Diag.MaxPoseAngle=FMath::Max(Diag.MaxPoseAngle,FMath::RadiansToDegrees(PoseAngle));
+        Diag.MaxActorTravel=FMath::Max(Diag.MaxActorTravel,ActorTravel);
+    }
     if(!blade::continuous(DeltaTime,ActorTravel,PoseAngle)||PoseElapsed>.125)
     {
+        if(Diag.Mode)
+        {
+            ++Diag.Discontinuities;Diag.Draw(GetWorld(),Current.TransformPosition(State->BladeBaseLocal),Current.TransformPosition(State->BladeTipLocal),State->SweepRadius,FColor(160,0,255));
+        }
         State->TrailSamples.Reset();
         UE_LOG(LogTemp,Verbose,TEXT("LSArena: skipped discontinuous blade sample"));
         return;
@@ -580,7 +768,9 @@ void ULSArenaBridge::UpdateSlash(float DeltaTime)
     const double Travel=FVector::Dist(A.GetLocation(),B.GetLocation())+
         Extent*(Scale*A.GetRotation().AngularDistance(B.GetRotation())+(B.GetScale3D()-A.GetScale3D()).GetAbsMax());
     const int32 Steps=blade::subdivisions(Travel,State->SweepRadius);
-    if(!Steps){State->TrailSamples.Reset();return;}
+    if(Diag.Mode)Diag.MaxTravel=FMath::Max(Diag.MaxTravel,Travel);
+    if(!Steps){if(Diag.Mode){++Diag.BudgetSkips;Diag.Draw(GetWorld(),B.TransformPosition(State->BladeBaseLocal),B.TransformPosition(State->BladeTipLocal),State->SweepRadius,FColor(160,0,255));}State->TrailSamples.Reset();return;}
+    if(Diag.Mode){++Diag.QueriedFrames;Diag.QueriedSeconds+=(Interval->end-Interval->begin)*PoseElapsed;}
 
     FCollisionQueryParams Q(SCENE_QUERY_STAT(LSSwordSweep),false,Pawn.Get());
     Q.AddIgnoredComponent(Sword.Get());Q.bFindInitialOverlaps=true;
@@ -600,11 +790,16 @@ void ULSArenaBridge::UpdateSlash(float DeltaTime)
     // subdivision or candidate. Other scene geometry remains in the trace.
     for(TActorIterator<AActor> It(GetWorld());It;++It)
         if(Damageable(*It))Sight.AddIgnoredActor(*It);
-    auto Obstructed=[&](const FVector& From,const FVector& To)
+    auto Obstructed=[&](const FVector& From,const FVector& To,FString& Detail)
     {
         FHitResult Block;
-        return GetWorld()->LineTraceSingleByChannel(Block,From,To,ECC_Visibility,Sight)||
-               GetWorld()->LineTraceSingleByChannel(Block,From,To,ECC_Pawn,Sight);
+        // Same channels, ordering, geometry and short circuit as before.
+        bool Hit=GetWorld()->LineTraceSingleByChannel(Block,From,To,ECC_Visibility,Sight);
+        bool Visibility=Hit;
+        if(!Hit)Hit=GetWorld()->LineTraceSingleByChannel(Block,From,To,ECC_Pawn,Sight);
+        if(Hit&&Diag.Mode)Detail=FString::Printf(TEXT("blocker=%s channel=%s component=%s"),
+            Block.GetActor()?*Block.GetActor()->GetName():TEXT("none"),Visibility?TEXT("Visibility"):TEXT("Pawn"),*HitComponentDescription(Block));
+        return Hit;
     };
 
     auto* Original=State.Get();
@@ -635,15 +830,53 @@ void ULSArenaBridge::UpdateSlash(float DeltaTime)
         // A capsule-sized volume along the entire blade at each bounded time
         // slice, unlike straight per-point chords that cut inside a turn.
         Hits.Reset();GetWorld()->SweepMultiByObjectType(Hits,Base,Tip,FQuat::Identity,Objects,Sphere,Q);
+        const double SamplePos=FMath::Lerp(PreviousNormalized,Normalized,Alpha);
+        bool HadBlocked=false,HadAccepted=false;
+        if(Diag.Mode)
+        {
+            ++Diag.Samples;Diag.Candidates+=Hits.Num();if(Hits.IsEmpty())++Diag.EmptySamples;
+            // Diagnostic-only broad probe: the same sample/radius against
+            // all queryable object types on a bounded subset of empty
+            // gameplay samples. NEVER use these results for damage.
+            if(Diag.Mode==3&&Hits.IsEmpty()&&Diag.ProbeSamples<32)
+            {
+                ++Diag.ProbeSamples;
+                TArray<FHitResult> Probe;
+                const FCollisionObjectQueryParams All(FCollisionObjectQueryParams::AllObjects);
+                GetWorld()->SweepMultiByObjectType(Probe,Base,Tip,FQuat::Identity,All,Sphere,Q);
+                for(const auto& H:Probe)
+                {
+                    if(const auto* C=H.GetComponent())
+                    {
+                        const auto Type=C->GetCollisionObjectType();
+                        const bool Included=Type==ECC_Pawn||Type==ECC_WorldDynamic||Type==ECC_PhysicsBody;
+                        Diag.Note(Included?EBladeDiagReason::ProbeOther:EBladeDiagReason::ProbeExcluded,H,SamplePos,
+                            H.bStartPenetrating?H.Location:H.ImpactPoint,TEXT("diagnostic-only; not damaged"));
+                    }
+                }
+            }
+        }
         for(const FHitResult& Hit:Hits)
         {
             AActor* T=Hit.GetActor();
-            if(!IsValid(T)||T==Pawn.Get()||State->HitActors.Contains(T)||!Damageable(T)||!Living(T))continue;
             const FVector Point=Hit.bStartPenetrating?Hit.Location:Hit.ImpactPoint;
+            if(Diag.Mode){if(Hit.bStartPenetrating)++Diag.InitialOverlaps;if(IsValid(T))Diag.CandidateActorIds.Add(T->GetUniqueID());}
+            if(!IsValid(T)){Diag.Note(EBladeDiagReason::Invalid,Hit,SamplePos,Point);continue;}
+            if(T==Pawn.Get()){Diag.Note(EBladeDiagReason::Self,Hit,SamplePos,Point);continue;}
+            if(State->HitActors.Contains(T)){Diag.Note(EBladeDiagReason::Dedup,Hit,SamplePos,Point);continue;}
+            if(!Damageable(T)){Diag.Note(EBladeDiagReason::UnknownClass,Hit,SamplePos,Point);continue;}
+            if(!Living(T))
+            {
+                if(Diag.Mode)Diag.Note(BladeHP(T).IsSet()?EBladeDiagReason::Dead:EBladeDiagReason::MissingHP,Hit,SamplePos,Point);
+                continue;
+            }
             // Historical body and grip, not the end-of-frame grip. The extra
             // body-to-grip test rejects arms penetrating wall geometry.
-            if(Obstructed(Body.GetLocation(),Pose.GetLocation())||
-               Obstructed(Pose.GetLocation(),Point))continue;
+            FString BlockDetail;
+            if(Obstructed(Body.GetLocation(),Pose.GetLocation(),BlockDetail))
+            {HadBlocked=true;Diag.Note(EBladeDiagReason::BodyBlocked,Hit,SamplePos,Point,BlockDetail);continue;}
+            if(Obstructed(Pose.GetLocation(),Point,BlockDetail))
+            {HadBlocked=true;Diag.Note(EBladeDiagReason::GripBlocked,Hit,SamplePos,Point,BlockDetail);continue;}
 
             // SkillAccepted can only arrive after the shared clock pays its
             // cost. This adapter uses that one accepted montage and its
@@ -653,14 +886,21 @@ void ULSArenaBridge::UpdateSlash(float DeltaTime)
             // closing part of a valid frame again.
             const float Damage=State->bSkillSwing?S->SkillDamage:S->NormalDamage;
             const FVector Impulse=(T->GetActorLocation()-Body.GetLocation()).GetSafeNormal()*150.f;
+            const TOptional<double> Before=Diag.Mode?BladeHP(T):TOptional<double>{};
             if(ApplySwordDamage(T,Pawn.Get(),Damage,Point,Impulse))
             {
                 if(State.Get()!=Original||!State->AttackMontage.IsValid())return;
-                State->HitActors.Add(T);
+                State->HitActors.Add(T);HadAccepted=true;
+                if(Diag.Mode)Diag.Note(EBladeDiagReason::Accepted,Hit,SamplePos,Point,FString::Printf(TEXT("dispatchedDamage=%.2f hpBefore=%s hpAfter=%s"),
+                    Damage,*BladeHPText(Before),*BladeHPText(BladeHP(T))));
                 UE_LOG(LogTemp,Log,TEXT("LSArena: blade swept hit %s damage %.1f"),*T->GetName(),Damage);
             }
+            else if(State.Get()==Original&&State->AttackMontage.IsValid())Diag.Note(EBladeDiagReason::DispatchRejected,Hit,SamplePos,Point);
             if(State.Get()!=Original||!State->AttackMontage.IsValid())return;
         }
+        // Closed = gray; queried open = cyan (empty), yellow (rejected
+        // candidates), red (wall veto), green (damage dispatch).
+        Diag.Draw(GetWorld(),Base,Tip,State->SweepRadius,HadAccepted?FColor::Green:HadBlocked?FColor::Red:Hits.IsEmpty()?FColor::Cyan:FColor::Yellow);
     }
 }
 
