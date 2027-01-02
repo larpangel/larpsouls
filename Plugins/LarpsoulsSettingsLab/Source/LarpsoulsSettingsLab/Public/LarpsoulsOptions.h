@@ -36,6 +36,7 @@ struct FLSOptions
     float ExperimentalTimeScale = 1.f;
     UPROPERTY(EditAnywhere, BlueprintReadWrite, Category="Experimental",meta=(ClampMin="0.7",ClampMax="1.65"))
     float ExperimentalSlashSeconds = 1.2f;
+    UPROPERTY(EditAnywhere, BlueprintReadWrite, Category="Experimental") float ExperimentalBacktrackMS = 80.f;
     // Visual-only, local camera impact settings. Zero intensity disables the effect.
     UPROPERTY(EditAnywhere, BlueprintReadWrite, Category="Experimental")
     float ImpactShakeIntensity = 0.65f;

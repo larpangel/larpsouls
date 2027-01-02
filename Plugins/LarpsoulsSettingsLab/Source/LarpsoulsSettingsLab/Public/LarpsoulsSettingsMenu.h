@@ -36,6 +36,7 @@ private:
     UPROPERTY(Transient) TObjectPtr<USpinBox> FPSLimit;
     UPROPERTY(Transient) TObjectPtr<USpinBox> TimeScale;
     UPROPERTY(Transient) TObjectPtr<USpinBox> SlashSeconds;
+    UPROPERTY(Transient) TObjectPtr<USpinBox> BacktrackMS;
     UPROPERTY(Transient) TObjectPtr<USpinBox> HitReaction;
     UPROPERTY(Transient) TObjectPtr<USpinBox> Knockback;
     UPROPERTY(Transient) TObjectPtr<USpinBox> DashDistance;
@@ -91,6 +92,7 @@ private:
     UFUNCTION() void FPSLimitChanged(float V);
     UFUNCTION() void TimeScaleChanged(float V);
     UFUNCTION() void SlashSecondsChanged(float V);
+    UFUNCTION() void BacktrackChanged(float V);
     UFUNCTION() void HitReactionChanged(float V);
     UFUNCTION() void KnockbackChanged(float V);
     UFUNCTION() void DashDistanceChanged(float V);

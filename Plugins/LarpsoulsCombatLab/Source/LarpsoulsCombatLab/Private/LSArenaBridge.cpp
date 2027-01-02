@@ -1226,9 +1226,18 @@ void ULSArenaBridge::UpdateSlash(float DeltaTime)
             UE_LOG(LogTemp,Log,TEXT("LSArena: impact shake %s intensity=%.2f duration=%.0fms"),Kind,State->ImpactShakeIntensity,State->ImpactShakeSeconds*1000.f);
         }
     };
+    bool DeflectionHandled=false;
     auto CommitContact=[&]()
     {
+        if(DeflectionHandled)return false;
         if(!ValidSteelMotion||GuardAt>1.||!Armed||!Armed->CommitSteel(Pawn.Get(),Steel,GuardPosition))return false;
+        if(Armed->SoftSteelDeflection())
+        {
+            DeflectionHandled=true;
+            PlayCombatSFX(6,3,State->ImpactSFXVolume,&Steel.Point);
+            DefenseHint(FString::Printf(TEXT("STEEL CLASH | %s | reduced damage%s"),Steel.Attacking?TEXT("mutual"):TEXT("enemy guard"),Steel.BacktrackMs>0.?*FString::Printf(TEXT(" | rewind %.0f ms"),Steel.BacktrackMs):TEXT("")),FColor::Yellow);
+            return false;
+        }
         State->SteelUntil=GetWorld()->GetTimeSeconds()+Steel.Hold+.16;
         Diag.StopReason=Steel.Attacking?TEXT("attack_steel"):TEXT("guard_steel");
         ImpactFeedback(TEXT("steel"),6,Steel.Point);
@@ -1431,7 +1440,7 @@ void ULSArenaBridge::UpdateSlash(float DeltaTime)
             const bool bGrade=HasClass(T,TEXT("BP_CombatEnemy_C"));
             const auto Cut=bGrade?LSRateCut(T,Base,Tip,State->SweepRadius):larpsouls::combat::gameplay_cut::Result{};
             const float Scale=LSCutMultiplier(Cut);
-            const float Damage=(State->bSkillSwing?S->SkillDamage:S->NormalDamage)*Scale;
+            const float Damage=(State->bSkillSwing?S->SkillDamage:S->NormalDamage)*Scale*(Armed?Armed->OutgoingDeflectionScale(Pawn.Get(),T,State->SlashId):1.f);
             const FVector Away=T->GetActorLocation()-Body.GetLocation();
             FVector Impulse=Away.GetSafeNormal()*150.f;
             if(HasClass(T,TEXT("BP_CombatEnemy_C")))

@@ -8,7 +8,7 @@ struct PoseTuning {
     double shoulder, elbow, wrist, minReachDot;
 };
 inline constexpr PoseTuning pose_tuning(bool responsive){
-    return responsive ? PoseTuning{.25,95.,38.,45.,28.,30.,24.,60.,75.,45.,-.05}
+    return responsive ? PoseTuning{.65,110.,50.,60.,32.,34.,28.,72.,82.,52.,-.08}
                       : PoseTuning{.14,65.,22.,20.,16.,14.,18.,42.,65.,32.,.1};
 }
 // Choose only a combo opener; subsequent normal animations alternate.
@@ -29,6 +29,13 @@ inline double micro_envelope(double age,double eta){
 inline bool latch_same(std::uint64_t target,std::uint64_t serial,std::uint64_t savedTarget,std::uint64_t savedSerial){
     return target!=0&&target==savedTarget&&serial==savedSerial;
 }
+// Game animation seconds; normal enemy and player attacks use the same clock.
+inline double enemy_clip_base(bool medium){return medium?.78:.60;}
+inline bool history_sample(double age,double limitMS,double phase,double lo,double hi){
+    return std::isfinite(age)&&std::isfinite(limitMS)&&std::isfinite(phase)&&limitMS>0.&&
+           age>0.&&age<=std::clamp(limitMS,0.,200.)/1000.+1e-9&&phase>=lo&&phase<hi;
+}
+inline double deflect_scale(bool confirmed){return confirmed?.35:1.;}
 struct Threat{
     std::uint64_t id=0;
     double distance2=0.;

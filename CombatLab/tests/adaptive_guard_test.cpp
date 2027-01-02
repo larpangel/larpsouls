@@ -73,7 +73,7 @@ int main(){
     }
     const auto legacy=a::pose_tuning(false),responsive=a::pose_tuning(true);
     assert(legacy.shift==22.&&legacy.turn==20.&&legacy.follow==16.);
-    assert(responsive.shift==38.&&responsive.turn==45.&&responsive.shoulder<=60.);
+    assert(responsive.shift==50.&&responsive.turn==60.&&responsive.shoulder<=72.);
     int response=0;
     for(double dt:{1./15.,1./30.,1./60.,1./120.,1./240.}){
         double elapsed=0.,oldTarget=0.,newTarget=0.,oldBlend=0.,newBlend=0.;
@@ -157,5 +157,15 @@ int main(){
         ++choreography;
     }
     std::printf("latched pose and choreography envelope checks=%d\n",choreography);
+    int temporal=0;
+    for(int i=0;i<100000;++i){
+        const double age=.3*q(rng),window=200.*q(rng),phase=q(rng);
+        assert(a::history_sample(age,window,phase,.02,.36)==(age>0.&&window>0.&&age<=window/1000.+1e-9&&phase>=.02&&phase<.36));
+        assert(!a::history_sample(age,0.,phase,.02,.36));
+        assert(a::enemy_clip_base(false)==.60&&a::enemy_clip_base(true)>.60);
+        assert(a::deflect_scale(true)==.35&&a::deflect_scale(false)==1.);
+        ++temporal;
+    }
+    std::printf("history timing and soft deflection checks=%d\n",temporal);
     std::printf("adaptive outcomes=%d selection=%d bounded offsets=%d timing=%d virtual gap checks=%d and 6 fixed state checks\n",outcomes,selection,offsets,timing,geometry);
 }

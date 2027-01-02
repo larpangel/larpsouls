@@ -58,6 +58,9 @@ struct FLSArmedBot
     double SteelStop=2.; // normalized cutoff for the current post-actor sample only
     double SteelUntil=0.;
     double NextForecastAt=0.,LastAnimationTrace=-100.;
+    TArray<FLSBladeHistorySample> GripHistory;
+    uint64 DeflectSerial=0,DeflectPlayerSwing=0;
+    TWeakObjectPtr<ACharacter> DeflectPlayer;
     FLSSteelImpact PlayerGuardHit;
     double PlayerGuardAt=-1.;
     double GuardSampleTime=-1.;
@@ -104,8 +107,8 @@ static TAutoConsoleVariable<int32> Taper(TEXT("ls.TaperedSteel"),1,
     TEXT("1 uses the test sword diamond profile on steel contacts, 0 uses round blades."));
 static TAutoConsoleVariable<int32> Clashes(TEXT("ls.SteelClash"),1,
     TEXT("0 disables attack clashes, 1 enables, 2 adds a contact log. Guards are independent."));
-static TAutoConsoleVariable<int32> BindEnabled(TEXT("ls.BladeBind"),1,
-    TEXT("1 turns confirmed mutual attack clashes into timed blade binds; 0 restores instantaneous responses."));
+static TAutoConsoleVariable<int32> BindEnabled(TEXT("ls.BladeBind"),0,
+    TEXT("1 enables timed blade lock; 0 gives a ping and per-action reduced damage without stopping either swing."));
 static TAutoConsoleVariable<float> BindSeconds(TEXT("ls.BindSeconds"),1.4f,
     TEXT("Bind struggle duration in game seconds. 0.6-2.0."));
 static TAutoConsoleVariable<float> BindEnemyCPS(TEXT("ls.BindEnemyCPS"),5.f,
@@ -406,6 +409,10 @@ void Sample(FLSArmedBot& B,ACharacter* Player,const FDamageCall& Call,const larp
     if (B.Duel.spent || A.ContainsNaN() || Z.ContainsNaN() ||
         !blade::continuous(Elapsed,FVector::Dist(Start,End),Arc.MaxAngle()) ||
         (T-Prev)*B.ActiveDuration>.125) return;
+    // Keep evaluated poses, never predicted positions, in a bounded game-time history.
+    if(B.GripHistory.IsEmpty()||Now-B.GripHistory.Last().At>=.018)
+        B.GripHistory.Add({Z,Now,T,B.Duel.serial});
+    while(B.GripHistory.Num()>1&&(B.GripHistory.Num()>32||Now-B.GripHistory[0].At>.205))B.GripHistory.RemoveAt(0);
     auto* Bridge=W->GetSubsystem<ULSArenaBridge>();
     auto* Armed=W->GetSubsystem<ULSArmedEnemies>();
     auto TryGuardContact=[&]()
@@ -425,6 +432,12 @@ void Sample(FLSArmedBot& B,ACharacter* Player,const FDamageCall& Call,const larp
         }
         if(Factor>0.f&&Factor<1.f)
         {
+            if(Armed->SoftSteelDeflection())
+            {
+                Armed->CommitSteel(Player,Hit,-1.,true);
+                LSTraceEvent(W,TEXT("guard_late_steel"),Player,Enemy,Hit.Serial,Hit.EnemyPhase,Factor);
+                return false; // only a later measured body hit may deal reduced damage
+            }
             Armed->CommitSteel(Player,Hit,-1.,true);
             Finish(B,R,Now,false);
             LSTraceEvent(W,TEXT("guard_late_steel"),Player,Enemy,Hit.Serial,Hit.EnemyPhase,Factor);
@@ -476,7 +489,8 @@ void Sample(FLSArmedBot& B,ACharacter* Player,const FDamageCall& Call,const larp
             *Call.Location->ContainerPtrToValuePtr<FVector>(Addr)=Point;
             *Call.Impulse->ContainerPtrToValuePtr<FVector>(Addr)=FVector::ZeroVector;
             if (!B.Duel.accept(Serial,SampleTime,Distance,B.ActiveContactLimit,true,true)) continue;
-            const float Factor=Bridge->ResolveIncomingSword(Enemy,Player,Point,false,Now-Elapsed*(1.-U));
+            const float Factor=B.DeflectSerial==Serial&&B.DeflectPlayer.Get()==Player?float(larpsouls::combat::adaptive_guard::deflect_scale(true)):
+                Bridge->ResolveIncomingSword(Enemy,Player,Point,false,Now-Elapsed*(1.-U));
             UE_LOG(LogLSArmed,Log,TEXT("%s strike %llu contact t=%.3f factor=%.2f"),
                 *Enemy->GetName(),static_cast<unsigned long long>(Serial),SampleTime,Factor);
             if (Factor==0.f)
@@ -510,7 +524,7 @@ bool StartStrike(FLSArmedBot& B,ACharacter* Player,const larpsouls::enemy::Rules
     auto* Clip=Graph->AttackClip(Medium,Alt);
     const double Open=Medium?boss::medium_open:(Alt?S->AuthoredAlternateOpen:S->AuthoredNormalOpen);
     const double Close=Medium?boss::medium_close:(Alt?S->AuthoredAlternateClose:S->AuthoredNormalClose);
-    const double Duration=(B.bBoss?Spec.duration:R.duration)/LSNormalSlashSpeed();
+    const double Duration=larpsouls::combat::adaptive_guard::enemy_clip_base(Medium)/LSNormalSlashSpeed();
     if(!Clip||!(Open>0&&Open<Close&&Close<1))return false;
     auto* M=Graph->PlaySlotAnimationAsDynamicMontage(Clip,ULSSwordAnimInstance::SwordSlot,
         .10f,.14f,float(Clip->GetPlayLength()/Duration),1,0.f,0.f);
@@ -529,6 +543,7 @@ bool StartStrike(FLSArmedBot& B,ACharacter* Player,const larpsouls::enemy::Rules
     if(B.bBoss)B.BossCycle.started();
     B.Swing=M;B.Victim=Player;
     B.LastGrip=Grip(B,S);B.LastBody=P->GetActorLocation();B.SampleTime=Now;
+    B.GripHistory.Reset();B.GripHistory.Add({B.LastGrip,Now,0.,B.Duel.serial});
     Graph->SetCombatVisualState(false,false,true);
     UE_LOG(LogLSArmed,Log,TEXT("%s strike %llu %s windup %.3f sec%s"),
         *P->GetName(),static_cast<unsigned long long>(B.Duel.serial),*Clip->GetName(),Open*Duration,
@@ -800,6 +815,12 @@ void ULSArmedEnemies::FindSteel(ACharacter* Player,uint64 Swing,const FLSBladeAr
         return c::EdgeBlade{R,{X.X,X.Y,X.Z},T.GetScale3D().X};
     };
     const bool Active=From<To&&Arc.MaxAngle()<=2.094396;
+    if(PlayerHistoryOwner.Get()!=Player||PlayerHistorySwing!=Swing){PlayerGripHistory.Reset();PlayerHistoryOwner=Player;PlayerHistorySwing=Swing;}
+    const auto CurrentGrip=Arc.At(1.);
+    if(Active&&!CurrentGrip.ContainsNaN()&&(PlayerGripHistory.IsEmpty()||Now-PlayerGripHistory.Last().At>=.018))
+        PlayerGripHistory.Add({CurrentGrip,Now,PlayerPhase,Swing});
+    while(PlayerGripHistory.Num()>1&&(PlayerGripHistory.Num()>32||Now-PlayerGripHistory[0].At>.205))PlayerGripHistory.RemoveAt(0);
+    const double Backtrack=SoftSteelDeflection()?ULSOptionsLibrary::LoadOptions().ExperimentalBacktrackMS:0.;
     for(const auto& Bot:Bots)
     {
         auto& B=*Bot;
@@ -823,6 +844,7 @@ void ULSArmedEnemies::FindSteel(ACharacter* Player,uint64 Swing,const FLSBladeAr
             auto* M=B.Swing.Get();
             if(!CanClash||!M||M->GetPlayLength()<=0||B.Victim.Get()!=Player||B.Duel.spent||
                !B.Graph->Montage_IsPlaying(M)||B.Graph->GetCurrentActiveMontage()!=M||
+               (B.DeflectSerial==B.Duel.serial&&B.DeflectPlayer.Get()==Player&&B.DeflectPlayerSwing==Swing)||
                FMath::Abs((Now-B.SampleTime)-Dt)>.0001)continue;
             const double T=B.Graph->Montage_GetPosition(M)/M->GetPlayLength();
             const auto Span=LSArmed::blade::clip(B.Duel.previous,T,LSClashOpen(B.Duel.open,B.ActiveDuration),B.Duel.close);
@@ -896,19 +918,23 @@ void ULSArmedEnemies::FindSteel(ACharacter* Player,uint64 Swing,const FLSBladeAr
                !LSArmed::blade::continuous(Dt,FVector::Dist(B.LastBody,P->GetActorLocation()),
                      Other.MaxAngle()))continue;
             Lo=FMath::Max(From,Span->begin);Hi=FMath::Min(To,Span->end);
-            if(Lo>=Hi)continue;
+            if(Lo>=Hi&&Backtrack<=0.)continue;
             EndPhase=T;
         }
         else
         {
             Lo=FMath::Max(Lo,GuardFrom);Hi=FMath::Min(Hi,GuardTo);
             if(!Active||Lo>=Hi||!CanGuard||!B.Reflex.pending||B.GuardTarget.Get()!=Player||
+               (B.DeflectPlayer.Get()==Player&&B.DeflectPlayerSwing==Swing)||
                B.Duel.stage(Now)!=larpsouls::enemy::Stage::Ready||B.Graph->IsAnyMontagePlaying())continue;
             const FVector Delta=Player->GetActorLocation()-P->GetActorLocation();
             if(FVector::DotProduct(P->GetActorForwardVector(),Delta.GetSafeNormal2D())<.5)continue;
         }
         if(Other.MaxAngle()>2.094396)continue;
         const int32 Count=FMath::Max(Arc.N,Other.N);
+        FTransform HistoricalPlayer=FTransform::Identity,HistoricalEnemy=FTransform::Identity;
+        bool UsedPlayerHistory=false,UsedEnemyHistory=false;
+        double BacktrackUsed=0.;
         c::SteelPair Pair{};
         double Time=2.;
         c::EdgeScore ScoreA,ScoreB;
@@ -959,6 +985,50 @@ void ULSArmedEnemies::FindSteel(ACharacter* Player,uint64 Swing,const FLSBladeAr
             Time=(I+H.time)/Count;
             break;
         }
+        // Temporal leniency for virtual steel only: compare a measured current
+        // sweep with an earlier measured pose from the same committed action.
+        // Never apply historical body hits, undo damage, or create lock/IK holds.
+        if(Time>1.&&Attacking&&Active&&Backtrack>0.&&EndPhase>=0.)
+        {
+            namespace ag=larpsouls::combat::adaptive_guard;
+            auto Probe=[&](const FLSBladeHistorySample& Sample,bool OldPlayer)
+            {
+                const double Age=Now-Sample.At;
+                if(Sample.Grip.ContainsNaN()||Sample.Serial!=(OldPlayer?Swing:B.Duel.serial)||
+                    !ag::history_sample(Age,Backtrack,Sample.Phase,
+                        OldPlayer?LSClashOpen(PlayerOpen,PlayerDuration):LSClashOpen(B.Duel.open,B.ActiveDuration),
+                        OldPlayer?PlayerClose:B.Duel.close))return;
+                // Rewind is small and requires the actors to remain near.
+                if(FVector::DistSquared(Player->GetActorLocation(),P->GetActorLocation())>FMath::Square(260.))return;
+                const auto CurrentSpan=OldPlayer?LSArmed::blade::clip(B.Duel.previous,EndPhase,LSClashOpen(B.Duel.open,B.ActiveDuration),B.Duel.close):LSArmed::blade::clip(0.,1.,From,To);
+                if(!CurrentSpan)return;
+                const FLSBladeArc& CurrentArc=OldPlayer?Other:Arc;
+                for(int32 J=0;J<CurrentArc.N;++J)
+                {
+                    const double Q0=FMath::Max(CurrentSpan->begin,double(J)/CurrentArc.N),Q1=FMath::Min(CurrentSpan->end,double(J+1)/CurrentArc.N);
+                    if(Q0>=Q1)continue;
+                    const auto XA=CurrentArc.At(Q0),XB=CurrentArc.At(Q1);
+                    c::Rod Moving,Old;
+                    if(!Blade(XA,XB,Moving)||!Blade(Sample.Grip,Sample.Grip,Old))continue;
+                    const c::Query Q{Dt*(Q1-Q0),0.,1.};
+                    Moving.radius=Old.radius=FMath::Clamp(double(GLSSteelAssistRadius.GetValueOnGameThread()),1.15,4.);
+                    const auto Result=c::closingContact(OldPlayer?c::sweep(Old,Moving,Q):c::sweep(Moving,Old,Q));
+                    if(Result.status!=c::Status::Impact)continue;
+                    const double At=FMath::Lerp(Q0,Q1,Result.time);
+                    if(At>=Time)continue;
+                    const FVector Point(Result.point.x,Result.point.y,Result.point.z);
+                    const FVector OldOrigin=(OldPlayer?Player:P)->GetActorLocation(),OldGrip=Sample.Grip.GetLocation();
+                    if(!LSArmed::Clear(GetWorld(),P,Player,OldOrigin,OldGrip)||!LSArmed::Clear(GetWorld(),P,Player,OldGrip,Point))continue;
+                    Time=At;Pair.hit=Result;Pair.result=c::Result::Glance;Pair.hold=0.;
+                    UsedPlayerHistory=OldPlayer;UsedEnemyHistory=!OldPlayer;BacktrackUsed=Age*1000.;
+                    HistoricalPlayer=OldPlayer?Sample.Grip:Arc.At(At);
+                    HistoricalEnemy=OldPlayer?Other.At(At):Sample.Grip;
+                    UsedTaper=false;
+                }
+            };
+            for(int32 J=B.GripHistory.Num()-1;J>=0;--J)Probe(B.GripHistory[J],false);
+            for(int32 J=PlayerGripHistory.Num()-1;J>=0;--J)Probe(PlayerGripHistory[J],true);
+        }
         if(Time>=Out.Time)continue;
         const auto& H=Pair.hit;
         const FVector Contact(H.point.x,H.point.y,H.point.z);
@@ -968,14 +1038,14 @@ void ULSArmedEnemies::FindSteel(ACharacter* Player,uint64 Swing,const FLSBladeAr
             return LSArmed::Clear(GetWorld(),P,Player,Owner->GetActorLocation(),GripPoint)&&
                 LSArmed::Clear(GetWorld(),P,Player,GripPoint,Contact);
         };
-        if(!ClearPath(Player,Arc)||!ClearPath(P,Other))continue;
+        if((!UsedPlayerHistory&&!ClearPath(Player,Arc))||(!UsedEnemyHistory&&!ClearPath(P,Other)))continue;
         auto HandAt=[&](ACharacter* Owner,const FLSBladeArc& Path)
         {
             const FTransform Hand=Owner->GetMesh()->GetSocketTransform(TEXT("hand_r"),RTS_World);
             return Hand.GetRelativeTransform(Path.P[Path.N])*Path.At(Time);
         };
         Out.EnemyPhase=Attacking?FMath::Lerp(B.Duel.previous,EndPhase,Time):-1.;
-        Out.Bot=Bot;Out.Serial=B.Duel.serial;Out.Time=Time;Out.Attacking=Attacking;
+        Out.Bot=Bot;Out.Serial=B.Duel.serial;Out.Time=Time;Out.Attacking=Attacking;Out.BacktrackMs=BacktrackUsed;
         Out.HandA=HandAt(Player,Arc);Out.HandB=HandAt(P,Other);
         Out.Normal=FVector(H.normal.x,H.normal.y,H.normal.z);Out.Point=Contact;
         Out.Hold=float(Pair.hold);
@@ -985,7 +1055,7 @@ void ULSArmedEnemies::FindSteel(ACharacter* Player,uint64 Swing,const FLSBladeAr
         Out.Tapered=UsedTaper;
         Out.ShiftA=Out.Normal*Pair.retreatA+FVector(Pair.slipA.x,Pair.slipA.y,Pair.slipA.z);
         Out.ShiftB=-Out.Normal*Pair.retreatB+FVector(Pair.slipB.x,Pair.slipB.y,Pair.slipB.z);
-        Out.Label=!Attacking?TEXT("guard"):Pair.result==c::Result::Arrest?TEXT("arrest"):
+        Out.Label=BacktrackUsed>0.?TEXT("backtrack"):!Attacking?TEXT("guard"):Pair.result==c::Result::Arrest?TEXT("arrest"):
             Pair.result==c::Result::Bind?TEXT("bind"):
             Pair.result==c::Result::Glance?TEXT("glance"):Pair.result==c::Result::Displaced?TEXT("displace"):TEXT("rebound");
     }
@@ -1000,6 +1070,18 @@ bool ULSArmedEnemies::CommitSteel(ACharacter* Player,const FLSSteelImpact& Hit,d
     if(!B.Graph.IsValid()||!LSArmed::Alive(P,TEXT("BP_CombatEnemy_C"))||
        !P->GetMesh()||P->GetMesh()->GetAnimInstance()!=B.Graph.Get()||
        B.Duel.serial!=Hit.Serial||B.Duel.running!=Hit.Attacking)return false;
+    if(bAllowBind&&SoftSteelDeflection())
+    {
+        auto* Bridge=GetWorld()->GetSubsystem<ULSArenaBridge>();
+        const uint64 PlayerSwing=Bridge?Bridge->VisibleSlash(Player):0;
+        if(B.DeflectSerial==B.Duel.serial&&B.DeflectPlayer.Get()==Player&&B.DeflectPlayerSwing==PlayerSwing)return false;
+        B.DeflectSerial=B.Duel.serial;B.DeflectPlayer=Player;B.DeflectPlayerSwing=PlayerSwing;
+        if(!Hit.Attacking){B.Reflex.cancel();B.Graph->SetDefenseVisualState(false,100.f);}
+        LSTraceEvent(GetWorld(),TEXT("steel_deflect"),Player,P,Hit.Serial,PlayerPhase,Hit.BacktrackMs);
+        UE_LOG(LogLSArmed,Log,TEXT("steel deflection %s serial=%llu rewind=%.1fms damage factor=.35"),
+            *P->GetName(),static_cast<unsigned long long>(Hit.Serial),Hit.BacktrackMs);
+        return true;
+    }
     if(Hit.Attacking)B.SteelStop=Hit.Time;
     else
     {
@@ -1072,6 +1154,15 @@ bool ULSArmedEnemies::CommitSteel(ACharacter* Player,const FLSSteelImpact& Hit,d
 }
 
 
+bool ULSArmedEnemies::SoftSteelDeflection() const
+{return LSArmed::BindEnabled.GetValueOnGameThread()==0;}
+float ULSArmedEnemies::OutgoingDeflectionScale(const ACharacter* Player,const AActor* Target,uint64 Swing) const
+{
+    if(!SoftSteelDeflection()||!Swing)return 1.f;
+    for(const auto& Bot:Bots)
+        if(Bot->Pawn.Get()==Target&&Bot->DeflectPlayer.Get()==Player&&Bot->DeflectPlayerSwing==Swing)return .35f;
+    return 1.f;
+}
 bool ULSArmedEnemies::IsBladeBindActive(const ACharacter* Player) const
 {
     return BladeBind&&Player&&BladeBind->Player.Get()==Player;
@@ -1295,13 +1386,16 @@ void ULSArmedEnemies::PreparePlayerGuard(ACharacter* Player,float DeltaSeconds)
     // Choose a reachable future contact station, then guide the existing arm IK.
     FLSBladeArc Future(EnemyCurrent,EnemyCurrent);
     const auto Tuning=ag::pose_tuning(GLSGuardPoseResponsive.GetValueOnGameThread()!=0);
-    const double Horizon=FMath::Min3(Tuning.horizon,.30*B.ActiveDuration,(B.Duel.close-Phase)*B.ActiveDuration);
+    const double Horizon=FMath::Min3(Tuning.horizon,.249*B.ActiveDuration,(B.Duel.close-Phase)*B.ActiveDuration);
+    const double ForecastOpen=FMath::Max(Phase,B.Duel.open-.025);
     const bool Forecast=Horizon>.01&&Future.Forecast(B.Graph->SteelClip(),B.Sword->GetRelativeTransform(),
         Phase,Phase+Horizon/B.ActiveDuration,Enemy->GetVelocity()*Horizon);
     double BestGap=1.e20;c::Pair Pair;FVector EnemyAxis=FVector::ZeroVector;
     const int32 Count=Forecast?8:1;
     for(int32 I=0;I<=Count;++I)
     {
+        const double PredictedPhase=Forecast?Phase+Horizon/B.ActiveDuration*double(I)/Count:Phase;
+        if(PredictedPhase<ForecastOpen)continue; // don't latch onto the wind-up
         const auto Pose=Forecast?Future.At(double(I)/Count):EnemyCurrent;
         const FVector A=Pose.TransformPosition(S->BladeBaseLocal),Z=Pose.TransformPosition(S->BladeTipLocal);
         const auto P=c::segments(V(Base),V(Tip),V(A),V(Z));
@@ -1341,6 +1435,12 @@ void ULSArmedEnemies::PreparePlayerGuard(ACharacter* Player,float DeltaSeconds)
 
     // Confirmation uses two measured world blade trajectories only. A forecast
     // never awards parry, damage reduction, bind, or hit suppression.
+    if(B.DeflectSerial==B.Duel.serial&&B.DeflectPlayer.Get()==Player)return;
+    if(GLSAnimationTrace.GetValueOnGameThread()>=2)
+    {
+        const auto Gap=c::segments(V(Current.TransformPosition(S->BladeBaseLocal)),V(Current.TransformPosition(S->BladeTipLocal)),V(EnemyCurrent.TransformPosition(S->BladeBaseLocal)),V(EnemyCurrent.TransformPosition(S->BladeTipLocal)));
+        UE_LOG(LogLSArmed,Log,TEXT("guard diagnostic serial=%llu phase=%.4f active=[%.3f,%.3f] actual gap=%.2fcm plan=%d"),static_cast<unsigned long long>(B.Duel.serial),Phase,B.Duel.open,B.Duel.close,(Gap.a-Gap.b).length(),int32(GuardPlanEnemy.Get()==Enemy));
+    }
     if(!Same||!(Dt>0.&&Dt<=.125)||FMath::Abs((Now-B.SampleTime)-Dt)>.0001||Phase<=B.Duel.previous)return;
     const auto Span=LSArmed::blade::clip(B.Duel.previous,Phase,LSClashOpen(B.Duel.open,B.ActiveDuration),B.Duel.close);
     if(!Span)return;

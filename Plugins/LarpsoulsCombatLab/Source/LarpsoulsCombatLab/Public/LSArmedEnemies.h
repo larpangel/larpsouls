@@ -6,6 +6,7 @@
 
 class ACharacter;
 struct FLSArmedBot;
+struct FLSBladeHistorySample { FTransform Grip=FTransform::Identity; double At=0.,Phase=0.; uint64 Serial=0; };
 struct FLSBladeBindState;
 class FLSHitReactionTracker;
 
@@ -36,6 +37,8 @@ public:
                    double GuardFrom=0.,double GuardTo=0.,double PlayerPhase=0.,double PlayerDuration=0.,
                    double PlayerOpen=0.,double PlayerClose=0.);
     bool CommitSteel(class ACharacter* Player,const struct FLSSteelImpact& Hit,double PlayerPhase,bool bAllowBind=true);
+    bool SoftSteelDeflection() const;
+    float OutgoingDeflectionScale(const ACharacter* Player,const AActor* Target,uint64 Swing) const;
     bool IsBladeBindActive(const ACharacter* Player) const;
     bool ConsumeBladeBindEdge(ACharacter* Player,bool bDown);
     bool PollBladeBindEscape(ACharacter* Player);
@@ -44,6 +47,9 @@ public:
 private:
     void AfterActors(UWorld* World,ELevelTick TickType,float DeltaSeconds);
     TArray<TSharedPtr<FLSArmedBot>> Bots;
+    TArray<FLSBladeHistorySample> PlayerGripHistory;
+    TWeakObjectPtr<ACharacter> PlayerHistoryOwner;
+    uint64 PlayerHistorySwing=0;
     TSharedPtr<FLSBladeBindState> BladeBind;
     void AdvanceBladeBind(ACharacter* Player,double Now);
     void FinishBladeBind(bool bCancelled,bool bEscaped=false);
@@ -71,7 +77,7 @@ struct FLSSteelImpact
     TWeakPtr<FLSArmedBot> Bot;
     uint64 Serial=0;
     bool Attacking=false;
-    double Time=2.,EnemyPhase=-1.;
+    double Time=2.,EnemyPhase=-1.,BacktrackMs=0.;
     FTransform HandA=FTransform::Identity,HandB=FTransform::Identity;
     FVector Point=FVector::ZeroVector,Normal=FVector::ZeroVector;
     FVector ShiftA=FVector::ZeroVector,ShiftB=FVector::ZeroVector;

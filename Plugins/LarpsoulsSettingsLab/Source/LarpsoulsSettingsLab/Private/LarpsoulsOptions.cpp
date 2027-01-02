@@ -26,6 +26,7 @@ bool ULSOptionsLibrary::IsValidOptions(const FLSOptions& O)
         (O.MaxFPS==0||(O.MaxFPS>=20&&O.MaxFPS<=500))&&
         FMath::IsFinite(O.ExperimentalTimeScale)&&O.ExperimentalTimeScale>=.25f&&O.ExperimentalTimeScale<=1.f&&
         FMath::IsFinite(O.ExperimentalSlashSeconds)&&O.ExperimentalSlashSeconds>=.7f&&O.ExperimentalSlashSeconds<=1.65f&&
+        FMath::IsFinite(O.ExperimentalBacktrackMS)&&O.ExperimentalBacktrackMS>=0.f&&O.ExperimentalBacktrackMS<=200.f&&
         O.HitReactionMS>=60&&O.HitReactionMS<=600&&
         O.DashDistanceCM>=100&&O.DashDistanceCM<=700&&
         O.DashStaminaCost>=0&&O.DashStaminaCost<=40&&
