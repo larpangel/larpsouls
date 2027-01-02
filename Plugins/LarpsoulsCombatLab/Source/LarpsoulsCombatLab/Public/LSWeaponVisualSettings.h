@@ -25,6 +25,11 @@ public:
     UPROPERTY(Config,EditAnywhere,Category="FirstPerson") FVector ViewOffset=FVector(65,28,-38);
     UPROPERTY(Config,EditAnywhere,Category="FirstPerson") FRotator ViewRotation=FRotator(-18,0,-18);
     UPROPERTY(Config,EditAnywhere,Category="FirstPerson",meta=(ClampMin="0.1",ClampMax="2")) float ViewScale=.70f;
+    // Local render-only weapon framing. Independent of unused legacy ViewOffset/Scale.
+    UPROPERTY(Config,EditAnywhere,Category="FirstPerson|Viewmodel") FVector FirstPersonViewOffset=FVector(80,30,-29);
+    UPROPERTY(Config,EditAnywhere,Category="FirstPerson|Viewmodel") FVector FirstPersonViewDirection=FVector(.55,-.30,.78);
+    UPROPERTY(Config,EditAnywhere,Category="FirstPerson|Viewmodel",meta=(ClampMin=".4",ClampMax="1.0")) float FirstPersonViewMeshScale=.72f;
+    UPROPERTY(Config,EditAnywhere,Category="FirstPerson|Viewmodel",meta=(ClampMin="0.0",ClampMax="1.0")) float FirstPersonMotionWeight=.75f;
     UPROPERTY(Config,EditAnywhere,Category="Charge",meta=(ClampMin="0",ClampMax="20")) float MaxGlow=8.f;
     UPROPERTY(Config,EditAnywhere,Category="Animation") TSoftObjectPtr<UAnimSequence> NormalAnimation{FSoftObjectPath(TEXT("/Game/Larpsouls/Animations/LS_LongSlashRun_v4.LS_LongSlashRun_v4"))};
     UPROPERTY(Config,EditAnywhere,Category="Animation") TSoftObjectPtr<UAnimSequence> SkillAnimation{FSoftObjectPath(TEXT("/Game/Larpsouls/Animations/LS_LongSkillRun_v4.LS_LongSkillRun_v4"))};

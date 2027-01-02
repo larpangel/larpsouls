@@ -80,9 +80,22 @@ TSharedRef<SWidget> ULSSettingsMenu::RebuildWidget()
         ImpactSurfaces=WidgetTree->ConstructWidget<UCheckBox>();
         AddRow(WidgetTree,Box,TEXT("Impact shake strength (0 = off)"),ImpactIntensity);
         AddRow(WidgetTree,Box,TEXT("Impact shake duration (ms)"),ImpactDuration);
-        AddRow(WidgetTree,Box,TEXT("Shake on solid scenery"),ImpactSurfaces);
+        AddRow(WidgetTree,Box,TEXT("Feedback on solid scenery"),ImpactSurfaces);
         Add(Box,Label(WidgetTree,TEXT("Visual only; aim and damage are unchanged. Applies to the next strike."),13,Muted));
-        Status=Label(WidgetTree,TEXT("Mouse and impact feedback settings apply immediately. Graphics remains draft."),13,Muted);Add(Box,Status);
+        Add(Box,Label(WidgetTree,TEXT("EXPERIMENTAL / FIRST PERSON SWORD"),13,Muted));
+        FPPSwordSize=Number(WidgetTree,.4f,1.f,.02f);FPPSwordMotion=Number(WidgetTree,0.f,1.f,.05f);
+        FPPSwordRight=Number(WidgetTree,10.f,42.f,1.f);FPPSwordDown=Number(WidgetTree,10.f,42.f,1.f);
+        AddRow(WidgetTree,Box,TEXT("Sword visual size"),FPPSwordSize);
+        AddRow(WidgetTree,Box,TEXT("Authored motion amount"),FPPSwordMotion);
+        AddRow(WidgetTree,Box,TEXT("Sword right offset (cm)"),FPPSwordRight);
+        AddRow(WidgetTree,Box,TEXT("Sword down offset (cm)"),FPPSwordDown);
+        Add(Box,Label(WidgetTree,TEXT("First-person presentation only. The real blade and hit geometry are unchanged."),13,Muted));
+        Add(Box,Label(WidgetTree,TEXT("EXPERIMENTAL / COMBAT AUDIO"),13,Muted));
+        SwordSwingVolume=Number(WidgetTree,0.f,1.5f,.05f);SwordImpactVolume=Number(WidgetTree,0.f,1.5f,.05f);SwordChargeVolume=Number(WidgetTree,0.f,1.5f,.05f);
+        AddRow(WidgetTree,Box,TEXT("Sword swing volume"),SwordSwingVolume);
+        AddRow(WidgetTree,Box,TEXT("Impact sound volume"),SwordImpactVolume);
+        AddRow(WidgetTree,Box,TEXT("Charge & release volume"),SwordChargeVolume);
+        Status=Label(WidgetTree,TEXT("Mouse, combat feedback, audio and first-person sword settings apply immediately. Graphics remains draft."),13,Muted);Add(Box,Status);
         auto* Actions=WidgetTree->ConstructWidget<UHorizontalBox>();
         auto* ResetButton=WidgetTree->ConstructWidget<UButton>();ResetButton->AddChild(Label(WidgetTree,TEXT("RESET DRAFT"),14,Text));Actions->AddChildToHorizontalBox(ResetButton)->SetSize(FSlateChildSize(ESlateSizeRule::Fill));
         auto* ApplyButton=WidgetTree->ConstructWidget<UButton>();ApplyButton->SetBackgroundColor(FLinearColor(.20f,.34f,.16f));ApplyButton->AddChild(Label(WidgetTree,TEXT("APPLY"),14,Text));Actions->AddChildToHorizontalBox(ApplyButton)->SetSize(FSlateChildSize(ESlateSizeRule::Fill));Add(Box,Actions);
@@ -96,6 +109,13 @@ TSharedRef<SWidget> ULSSettingsMenu::RebuildWidget()
         ImpactIntensity->OnValueChanged.AddDynamic(this,&ULSSettingsMenu::ImpactIntensityChanged);
         ImpactDuration->OnValueChanged.AddDynamic(this,&ULSSettingsMenu::ImpactDurationChanged);
         ImpactSurfaces->OnCheckStateChanged.AddDynamic(this,&ULSSettingsMenu::ImpactSurfacesChanged);
+        FPPSwordSize->OnValueChanged.AddDynamic(this,&ULSSettingsMenu::FPPSwordSizeChanged);
+        FPPSwordMotion->OnValueChanged.AddDynamic(this,&ULSSettingsMenu::FPPSwordMotionChanged);
+        FPPSwordRight->OnValueChanged.AddDynamic(this,&ULSSettingsMenu::FPPSwordRightChanged);
+        FPPSwordDown->OnValueChanged.AddDynamic(this,&ULSSettingsMenu::FPPSwordDownChanged);
+        SwordSwingVolume->OnValueChanged.AddDynamic(this,&ULSSettingsMenu::SwordSwingVolumeChanged);
+        SwordImpactVolume->OnValueChanged.AddDynamic(this,&ULSSettingsMenu::SwordImpactVolumeChanged);
+        SwordChargeVolume->OnValueChanged.AddDynamic(this,&ULSSettingsMenu::SwordChargeVolumeChanged);
         Graphics->OnSelectionChanged.AddDynamic(this,&ULSSettingsMenu::GraphicsChanged);
         ResetButton->OnClicked.AddDynamic(this,&ULSSettingsMenu::ResetOptions);
         ApplyButton->OnClicked.AddDynamic(this,&ULSSettingsMenu::ApplyOptions);
@@ -108,12 +128,15 @@ void ULSSettingsMenu::NativeConstruct()
 }
 void ULSSettingsMenu::Refresh()
 {
-    if(!SensSlider||!SensNumber||!RefDPI||!GameDPI||!Invert||!FOVNumber||!Graphics||!ImpactIntensity||!ImpactDuration||!ImpactSurfaces)return;
+    if(!SensSlider||!SensNumber||!RefDPI||!GameDPI||!Invert||!FOVNumber||!Graphics||!ImpactIntensity||!ImpactDuration||!ImpactSurfaces||!FPPSwordSize||!FPPSwordMotion||!FPPSwordRight||!FPPSwordDown||!SwordSwingVolume||!SwordImpactVolume||!SwordChargeVolume)return;
     bRefreshing=true;
     SensSlider->SetValue(FMath::Min(10.f,Draft.CS2Sensitivity));SensNumber->SetValue(Draft.CS2Sensitivity);
     RefDPI->SetValue(Draft.ReferenceDPI);GameDPI->SetValue(Draft.ActualDPI);
     Invert->SetIsChecked(Draft.bInvertY);FOVNumber->SetValue(Draft.FOV);
     ImpactIntensity->SetValue(Draft.ImpactShakeIntensity);ImpactDuration->SetValue(Draft.ImpactShakeDurationMS);ImpactSurfaces->SetIsChecked(Draft.bImpactShakeOnSurfaces);
+    FPPSwordSize->SetValue(Draft.FirstPersonSwordSize);FPPSwordMotion->SetValue(Draft.FirstPersonSwordMotion);
+    FPPSwordRight->SetValue(Draft.FirstPersonSwordRightCM);FPPSwordDown->SetValue(Draft.FirstPersonSwordDownCM);
+    SwordSwingVolume->SetValue(Draft.SwordSwingVolume);SwordImpactVolume->SetValue(Draft.SwordImpactVolume);SwordChargeVolume->SetValue(Draft.SwordChargeVolume);
     Graphics->SetSelectedOption(Draft.GraphicsProfile==ELSGraphicsProfile::Laptop?TEXT("Laptop"):TEXT("Cinematic"));
     bRefreshing=false;RefreshMatch();
 }
@@ -131,9 +154,16 @@ void ULSSettingsMenu::InvertChanged(bool V){if(!bRefreshing)Draft.bInvertY=V;}
 void ULSSettingsMenu::ImpactIntensityChanged(float V){if(!bRefreshing&&FMath::IsFinite(V))Draft.ImpactShakeIntensity=FMath::Clamp(V,0.f,2.f);}
 void ULSSettingsMenu::ImpactDurationChanged(float V){if(!bRefreshing&&FMath::IsFinite(V))Draft.ImpactShakeDurationMS=FMath::RoundToInt(FMath::Clamp(V,60.f,250.f));}
 void ULSSettingsMenu::ImpactSurfacesChanged(bool V){if(!bRefreshing)Draft.bImpactShakeOnSurfaces=V;}
+void ULSSettingsMenu::FPPSwordSizeChanged(float V){if(!bRefreshing&&FMath::IsFinite(V))Draft.FirstPersonSwordSize=FMath::Clamp(V,.4f,1.f);}
+void ULSSettingsMenu::FPPSwordMotionChanged(float V){if(!bRefreshing&&FMath::IsFinite(V))Draft.FirstPersonSwordMotion=FMath::Clamp(V,0.f,1.f);}
+void ULSSettingsMenu::FPPSwordRightChanged(float V){if(!bRefreshing&&FMath::IsFinite(V))Draft.FirstPersonSwordRightCM=FMath::Clamp(V,10.f,42.f);}
+void ULSSettingsMenu::FPPSwordDownChanged(float V){if(!bRefreshing&&FMath::IsFinite(V))Draft.FirstPersonSwordDownCM=FMath::Clamp(V,10.f,42.f);}
+void ULSSettingsMenu::SwordSwingVolumeChanged(float V){if(!bRefreshing&&FMath::IsFinite(V))Draft.SwordSwingVolume=FMath::Clamp(V,0.f,1.5f);}
+void ULSSettingsMenu::SwordImpactVolumeChanged(float V){if(!bRefreshing&&FMath::IsFinite(V))Draft.SwordImpactVolume=FMath::Clamp(V,0.f,1.5f);}
+void ULSSettingsMenu::SwordChargeVolumeChanged(float V){if(!bRefreshing&&FMath::IsFinite(V))Draft.SwordChargeVolume=FMath::Clamp(V,0.f,1.5f);}
 void ULSSettingsMenu::GraphicsChanged(FString Item,ESelectInfo::Type SelectionType){(void)SelectionType;if(!bRefreshing)Draft.GraphicsProfile=Item==TEXT("Cinematic")?ELSGraphicsProfile::Cinematic:ELSGraphicsProfile::Laptop;}
 void ULSSettingsMenu::ResetOptions(){Draft=FLSOptions{};Refresh();if(Status)Status->SetText(FText::FromString(TEXT("Defaults loaded into draft. Apply to save.")));}
-void ULSSettingsMenu::ApplyOptions(){const bool OK=ULSOptionsLibrary::SaveOptions(Draft);if(Status)Status->SetText(FText::FromString(OK?TEXT("Mouse and impact feedback saved. Graphics remains draft."):TEXT("Invalid settings; nothing saved.")));}
+void ULSSettingsMenu::ApplyOptions(){const bool OK=ULSOptionsLibrary::SaveOptions(Draft);if(Status)Status->SetText(FText::FromString(OK?TEXT("Mouse, combat feedback, audio and first-person sword settings saved. Graphics remains draft."):TEXT("Invalid settings; nothing saved.")));}
 
 FReply ULSSettingsMenu::NativeOnPreviewKeyDown(const FGeometry& InGeometry,const FKeyEvent& InKeyEvent)
 {

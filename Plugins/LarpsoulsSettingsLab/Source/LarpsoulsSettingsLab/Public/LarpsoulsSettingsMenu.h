@@ -36,6 +36,13 @@ private:
     UPROPERTY(Transient) TObjectPtr<USpinBox> ImpactIntensity;
     UPROPERTY(Transient) TObjectPtr<USpinBox> ImpactDuration;
     UPROPERTY(Transient) TObjectPtr<UCheckBox> ImpactSurfaces;
+    UPROPERTY(Transient) TObjectPtr<USpinBox> FPPSwordSize;
+    UPROPERTY(Transient) TObjectPtr<USpinBox> FPPSwordMotion;
+    UPROPERTY(Transient) TObjectPtr<USpinBox> FPPSwordRight;
+    UPROPERTY(Transient) TObjectPtr<USpinBox> FPPSwordDown;
+    UPROPERTY(Transient) TObjectPtr<USpinBox> SwordSwingVolume;
+    UPROPERTY(Transient) TObjectPtr<USpinBox> SwordImpactVolume;
+    UPROPERTY(Transient) TObjectPtr<USpinBox> SwordChargeVolume;
     UPROPERTY(Transient) TObjectPtr<UTextBlock> MatchReadout;
     UPROPERTY(Transient) TObjectPtr<UTextBlock> Status;
     UFUNCTION() void SensChanged(float V);
@@ -46,6 +53,13 @@ private:
     UFUNCTION() void ImpactIntensityChanged(float V);
     UFUNCTION() void ImpactDurationChanged(float V);
     UFUNCTION() void ImpactSurfacesChanged(bool V);
+    UFUNCTION() void FPPSwordSizeChanged(float V);
+    UFUNCTION() void FPPSwordMotionChanged(float V);
+    UFUNCTION() void FPPSwordRightChanged(float V);
+    UFUNCTION() void FPPSwordDownChanged(float V);
+    UFUNCTION() void SwordSwingVolumeChanged(float V);
+    UFUNCTION() void SwordImpactVolumeChanged(float V);
+    UFUNCTION() void SwordChargeVolumeChanged(float V);
     UFUNCTION() void GraphicsChanged(FString Item,ESelectInfo::Type SelectionType);
     UFUNCTION() void ApplyOptions();
     UFUNCTION() void ResetOptions();

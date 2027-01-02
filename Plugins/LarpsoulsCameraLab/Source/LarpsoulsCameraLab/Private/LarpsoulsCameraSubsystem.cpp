@@ -107,6 +107,18 @@ bool ULarpsoulsCameraSubsystem::BeginFirstPerson(APlayerController* PC)
     NewCamera->SetRelativeRotation(FRotator::ZeroRotator);
     NewCamera->bUsePawnControlRotation = true;
     NewCamera->SetFieldOfView(FMath::Clamp(Settings->FirstPersonFOV, 60.0f, 120.0f));
+    if (Settings->bUseFirstPersonPresentation)
+    {
+        // UE first-person rendering affects only tagged viewmodel primitives, not
+        // scene FOV, raw input, control rotation or the real weapon's transform.
+        NewCamera->ComponentTags.AddUnique(TEXT("LS_FirstPersonPresentation"));
+        NewCamera->bEnableFirstPersonFieldOfView = true;
+        NewCamera->FirstPersonFieldOfView = FMath::IsFinite(Settings->FirstPersonWeaponFOV)
+            ? FMath::Clamp(Settings->FirstPersonWeaponFOV, 60.0f, 120.0f) : 90.0f;
+        NewCamera->bEnableFirstPersonScale = true;
+        NewCamera->FirstPersonScale = FMath::IsFinite(Settings->FirstPersonWeaponDepthScale)
+            ? FMath::Clamp(Settings->FirstPersonWeaponDepthScale, .22f, .5f) : .25f;
+    }
     Pawn->AddInstanceComponent(NewCamera);
     NewCamera->RegisterComponent();
     if (!NewCamera->IsRegistered())
@@ -121,7 +133,7 @@ bool ULarpsoulsCameraSubsystem::BeginFirstPerson(APlayerController* PC)
     FirstPersonCamera = NewCamera;
     ActiveCamera->Deactivate();
     NewCamera->Activate(true);
-    if (Settings->bHideLocalCharacterMesh || Settings->bHideHeadOnly)
+    if (Settings->bUseFirstPersonPresentation || Settings->bHideLocalCharacterMesh || Settings->bHideHeadOnly)
     {
         if (ACharacter* Character = Cast<ACharacter>(Pawn))
         {
@@ -129,7 +141,7 @@ bool ULarpsoulsCameraSubsystem::BeginFirstPerson(APlayerController* PC)
             {
                 HiddenMesh = Mesh;
                 bPreviousOwnerNoSee = Mesh->bOwnerNoSee;
-                if (Settings->bHideLocalCharacterMesh) Mesh->SetOwnerNoSee(true);
+                if (Settings->bUseFirstPersonPresentation || Settings->bHideLocalCharacterMesh) Mesh->SetOwnerNoSee(true);
                 else if (Mesh->GetBoneIndex(TEXT("head")) != INDEX_NONE && !Mesh->IsBoneHiddenByName(TEXT("head")))
                 { Mesh->HideBoneByName(TEXT("head"), PBO_None); bChangedHeadHide=true; }
             }

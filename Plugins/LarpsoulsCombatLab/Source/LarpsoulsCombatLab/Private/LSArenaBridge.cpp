@@ -1,6 +1,7 @@
 #include "LSArenaBridge.h"
 #include "LSSwordAnimInstance.h"
 #include "LSWeaponVisualSettings.h"
+#include "LSFirstPersonSwordViewModel.h"
 #include "LSImpactCameraModifier.h"
 #include "LarpsoulsOptions.h"
 #include "Camera/PlayerCameraManager.h"
@@ -35,6 +36,9 @@
 #include "DrawDebugHelpers.h"
 #include "HAL/IConsoleManager.h"
 #include "Components/PrimitiveComponent.h"
+#include "Components/AudioComponent.h"
+#include "Kismet/GameplayStatics.h"
+#include "Sound/SoundBase.h"
 
 using namespace larpsouls::combat;
 namespace {
@@ -258,7 +262,8 @@ struct FLSArenaRuntime
     FVector BladeBaseLocal=FVector(0,0,13),BladeTipLocal=FVector(0,0,90);
     float SweepRadius=5.f;
     FBladeDiag BladeDiag;
-    float ImpactShakeIntensity=0.f,ImpactShakeSeconds=.13f;
+    float ImpactShakeIntensity=0.f,ImpactShakeSeconds=.13f,SwingSFXVolume=0.f,ImpactSFXVolume=0.f;
+    bool bSwingSoundPlayed=false;
     bool bImpactShakeOnSurfaces=false,bImpactFeedbackSent=false;
     int32 SurfaceProbeCount=0;
     TWeakObjectPtr<UAnimMontage> AttackMontage,GuardMontage;
@@ -327,7 +332,7 @@ bool ULSArenaBridge::Attach(APlayerController* PC,ACharacter* C)
     Bind(EKeys::Q,&ULSArenaBridge::LockDown,nullptr);
     FModifyContextOptions Opt;Opt.bIgnoreAllPressedKeysUntilRelease=true;
     Sub->AddMappingContext(Context,100,Opt);
-    SetupSword();
+    SetupSword();LoadCombatSFX();
     // Only cut over after every absolute sequence has been checked against this rig.
     if(Sword&&GetDefault<ULSWeaponVisualSettings>()->bUseSwordV5&&C->GetMesh()&&!C->GetCurrentMontage()&&ULSSwordAnimInstance::Preflight(C->GetMesh()))
     {
@@ -378,14 +383,17 @@ void ULSArenaBridge::NormalAttack()
     if(State&&CanMobility())StartSlash(false,0.f);
 }
 void ULSArenaBridge::ParryPreview(){if(CanMobility())Hint(TEXT("Parry input (timing preview; no damage block yet)"),FColor::Yellow);}
-void ULSArenaBridge::ChargeStarted(){if(CanMobility()&&State){State->bCharging=true;Hint(TEXT("Charging sword skill"),FColor::Cyan);}else if(Technique)Technique->Interrupt();}
-void ULSArenaBridge::ChargeCancelled(){if(State)State->bCharging=false;Hint(TEXT("Charge cancelled"));}
+void ULSArenaBridge::ChargeStarted(){if(CanMobility()&&State){State->bCharging=true;BeginChargeSFX();Hint(TEXT("Charging sword skill"),FColor::Cyan);}else if(Technique)Technique->Interrupt();}
+void ULSArenaBridge::ChargeCancelled(){if(State)State->bCharging=false;StopChargeSFX();Hint(TEXT("Charge cancelled"));}
 void ULSArenaBridge::SkillAccepted(float Fraction)
 {
-    if(State)State->bCharging=false;
+    if(State)State->bCharging=false;StopChargeSFX();
     if(!AliveAndControlled()||Bool(Pawn.Get(),TEXT("isattacking"))||Bool(Pawn.Get(),TEXT("ischargingattack")))return;
     if(StartSlash(true,Fraction))
+    {
+        PlayCombatSFX(14,2,ULSOptionsLibrary::LoadOptions().SwordChargeVolume);
         Hint(FString::Printf(TEXT("Sword skill %.0f%% | stamina %.0f"),100*Fraction,Technique->GetStaminaPoints()),FColor::Cyan);
+    }
 }
 void ULSArenaBridge::UpdateSprint(float DeltaTime)
 {
@@ -454,7 +462,7 @@ void ULSArenaBridge::ClearInputs()
 {
     if(!State)return;
     if(Technique)Technique->ResetAfterInputFlush();
-    State->Mouse.Reset();State->Sprint.reset_after_input_flush();
+    State->Mouse.Reset();State->Sprint.reset_after_input_flush();StopChargeSFX();
     if(auto* Impact=ImpactModifier(Controller.Get(),false))Impact->ResetPulse();
     State->bCharging=false;State->BladeDiag.StopReason=TEXT("input_flush");StopSlash();StopGuard();State->TrailSamples.Reset();UpdateTrail(0.f);UpdateSword(0.f);
     State->Lock.clear();State->Target.Reset();
@@ -501,7 +509,8 @@ void ULSArenaBridge::Detach()
         Pawn->GetMesh()->SetAnimInstanceClass(State->PreviousAnimClass.Get());
     if(LocalInput.IsValid()&&Context)LocalInput->RemoveMappingContext(Context);
     if(Input.IsValid())for(uint32 ID:BindingHandles)Input->RemoveBindingByHandle(ID);
-    BindingHandles.Reset();Context=nullptr;
+    BindingHandles.Reset();Context=nullptr;StopChargeSFX();CombatSounds.Reset();
+    if(ViewSword){ViewSword->ShutdownPresentation();ViewSword->DestroyComponent();ViewSword=nullptr;}
     if(Trail){Trail->DestroyComponent();Trail=nullptr;}if(ChargeLight){ChargeLight->DestroyComponent();ChargeLight=nullptr;}
     if(Sword){Sword->DestroyComponent();Sword=nullptr;}Blade=nullptr;BaseBlade=nullptr;BladeIndex=INDEX_NONE;
     if(Technique){Technique->DisableExperiment();Technique->DestroyComponent();Technique=nullptr;}
@@ -539,13 +548,70 @@ void ULSArenaBridge::SetupSword()
     Trail->SetCollisionEnabled(ECollisionEnabled::NoCollision);Trail->SetGenerateOverlapEvents(false);Trail->SetCastShadow(false);
     Trail->RegisterComponent();
     if(auto* Mat=Settings->TrailMaterial.LoadSynchronous())Trail->SetMaterial(0,Mat);
+    ViewSword=NewObject<ULSFirstPersonSwordViewModel>(C,TEXT("LS_FirstPersonSword"));
+    if(ViewSword)
+    {
+        C->AddInstanceComponent(ViewSword);
+        ViewSword->SetupAttachment(C->GetRootComponent());
+        ViewSword->InitializePresentation(Sword,C->GetMesh(),Trail);
+        ViewSword->RegisterComponent();
+        if(!ViewSword->IsRegistered())
+        {
+            ViewSword->ShutdownPresentation();ViewSword->DestroyComponent();ViewSword=nullptr;
+        }
+    }
     UpdateSword(0.f);
     UE_LOG(LogTemp,Log,TEXT("LSArena: sword attached, blade MID=%s"),Blade?TEXT("yes"):TEXT("no"));
+}
+// Original locally imported SoundWaves; missing assets fail silent, never change combat.
+void ULSArenaBridge::LoadCombatSFX()
+{
+    CombatSounds.Reset();SFXSerial=0;int32 Found=0;
+    const TCHAR* Groups[]={TEXT("SwordWhoosh"),TEXT("ImpactMetal"),TEXT("ImpactWood"),TEXT("ImpactBody"),TEXT("MagicCharge"),TEXT("MagicRelease")};
+    for(int32 G=0;G<6;++G)for(int32 I=1;I<=(G<4?3:2);++I)
+    {
+        const FString Name=FString::Printf(TEXT("LS_%s_%02d"),Groups[G],I);
+        const FString Path=FString::Printf(TEXT("/Game/Larpsouls/Audio/Combat/%s.%s"),*Name,*Name);
+        USoundBase* S=LoadObject<USoundBase>(nullptr,*Path,nullptr,LOAD_NoWarn|LOAD_Quiet);
+        CombatSounds.Add(S);if(S)++Found;
+    }
+    UE_LOG(LogTemp,Log,TEXT("LSArena: combat sound assets ready %d/%d"),Found,CombatSounds.Num());
+}
+USoundBase* ULSArenaBridge::ChooseCombatSFX(int32 First,int32 Count)
+{
+    if(Count<=0||!CombatSounds.IsValidIndex(First)||!CombatSounds.IsValidIndex(First+Count-1))return nullptr;
+    const int32 Index=First+(SFXSerial%Count);SFXSerial=(SFXSerial+1)%600;
+    return CombatSounds[Index].Get();
+}
+void ULSArenaBridge::PlayCombatSFX(int32 First,int32 Count,float Volume,const FVector* Location)
+{
+    if(!FMath::IsFinite(Volume)||Volume<=0.f)return;
+    if(auto* Clip=ChooseCombatSFX(First,Count))
+    {
+        if(Location&&!Location->ContainsNaN())UGameplayStatics::PlaySoundAtLocation(this,Clip,*Location,Volume);
+        else UGameplayStatics::PlaySound2D(this,Clip,Volume);
+        UE_LOG(LogTemp,Log,TEXT("LSArena: SFX %s volume=%.2f"),*Clip->GetName(),Volume);
+    }
+}
+void ULSArenaBridge::BeginChargeSFX()
+{
+    StopChargeSFX();const float Volume=ULSOptionsLibrary::LoadOptions().SwordChargeVolume;
+    if(Volume>0.f)if(auto* Clip=ChooseCombatSFX(12,2))
+    {
+        ChargeAudio=UGameplayStatics::SpawnSound2D(this,Clip,Volume);
+        UE_LOG(LogTemp,Log,TEXT("LSArena: SFX %s volume=%.2f"),*Clip->GetName(),Volume);
+    }
+}
+void ULSArenaBridge::StopChargeSFX()
+{
+    if(IsValid(ChargeAudio)&&ChargeAudio->IsPlaying())ChargeAudio->FadeOut(.06f,0.f);
+    ChargeAudio=nullptr;
 }
 void ULSArenaBridge::UpdateSword(float DeltaTime)
 {
     (void)DeltaTime;
     auto* C=Pawn.Get();if(!State||!IsValid(Sword)||!C||!C->GetMesh())return;
+    if(ViewSword)ViewSword->SetCombatMotionActive(State->bCharging||State->AttackMontage.IsValid());
     const auto* S=GetDefault<ULSWeaponVisualSettings>();
     const FName Socket=S->HandSocket;
     if(!C->GetMesh()->DoesSocketExist(Socket)){Sword->SetVisibility(false);return;}
@@ -599,6 +665,7 @@ bool ULSArenaBridge::StartSlash(bool bSkill,float Fraction)
     State->ImpactShakeSeconds=Options.ImpactShakeDurationMS/1000.f;
     State->bImpactShakeOnSurfaces=Options.bImpactShakeOnSurfaces;
     State->bImpactFeedbackSent=false;State->SurfaceProbeCount=0;
+    State->SwingSFXVolume=Options.SwordSwingVolume;State->ImpactSFXVolume=Options.SwordImpactVolume;State->bSwingSoundPlayed=false;
     if(State->BladeDiag.Mode){State->BladeDiag.ClipName=Sequence->GetPathName();State->BladeDiag.ClipLength=Montage->GetPlayLength();}
     if(auto* A=Cast<ULSSwordAnimInstance>(Anim))A->SetCombatVisualState(State->bSprintActive,false,true);
     State->SwingDuration=Duration;State->ActiveOpen=Open;State->ActiveClose=Close;
@@ -811,6 +878,11 @@ void ULSArenaBridge::UpdateSlash(float DeltaTime)
     if(Diag.Mode)Diag.MaxTravel=FMath::Max(Diag.MaxTravel,Travel);
     if(!Steps){if(Diag.Mode){++Diag.BudgetSkips;Diag.Draw(GetWorld(),B.TransformPosition(State->BladeBaseLocal),B.TransformPosition(State->BladeTipLocal),State->SweepRadius,FColor(160,0,255));}State->TrailSamples.Reset();return;}
     if(Diag.Mode){++Diag.QueriedFrames;Diag.QueriedSeconds+=(Interval->end-Interval->begin)*PoseElapsed;}
+    if(!State->bSwingSoundPlayed)
+    {
+        State->bSwingSoundPlayed=true;
+        PlayCombatSFX(0,3,State->SwingSFXVolume);
+    }
 
     FCollisionQueryParams Q(SCENE_QUERY_STAT(LSSwordSweep),false,Pawn.Get());
     Q.AddIgnoredComponent(Sword.Get());Q.bFindInitialOverlaps=true;
@@ -841,11 +913,12 @@ void ULSArenaBridge::UpdateSlash(float DeltaTime)
 
     auto* Original=State.Get();
     // A single cosmetic pulse per montage: never multiply shake by samples or targets.
-    auto ImpactFeedback=[&](const TCHAR* Kind)
+    auto ImpactFeedback=[&](const TCHAR* Kind,int32 AudioGroup,const FVector& Contact)
     {
-        if(State->bImpactFeedbackSent||State->ImpactShakeIntensity<=0.f)return;
+        if(State->bImpactFeedbackSent)return;
         State->bImpactFeedbackSent=true;
-        if(auto* Modifier=ImpactModifier(Controller.Get(),true))
+        PlayCombatSFX(AudioGroup,3,State->ImpactSFXVolume,&Contact);
+        if(State->ImpactShakeIntensity>0.f)if(auto* Modifier=ImpactModifier(Controller.Get(),true))
         {
             Modifier->Trigger(State->ImpactShakeIntensity,State->ImpactShakeSeconds,State->bSkillSwing);
             UE_LOG(LogTemp,Log,TEXT("LSArena: impact shake %s intensity=%.2f duration=%.0fms"),Kind,State->ImpactShakeIntensity,State->ImpactShakeSeconds*1000.f);
@@ -918,7 +991,7 @@ void ULSArenaBridge::UpdateSlash(float DeltaTime)
                 if(State->bImpactShakeOnSurfaces&&IsValid(C)&&
                    (C->GetCollisionObjectType()==ECC_WorldDynamic||C->GetCollisionObjectType()==ECC_PhysicsBody)&&
                    C->GetCollisionResponseToChannel(ECC_Visibility)==ECR_Block)
-                    ImpactFeedback(TEXT("solid prop")); // cosmetic; still rejected for damage
+                    ImpactFeedback(TEXT("solid prop"),3,Point); // cosmetic; still rejected for damage
                 Diag.Note(EBladeDiagReason::UnknownClass,Hit,SamplePos,Point);continue;
             }
             if(!BladeTargetAlive(T))
@@ -947,7 +1020,7 @@ void ULSArenaBridge::UpdateSlash(float DeltaTime)
             {
                 if(State.Get()!=Original||!State->AttackMontage.IsValid())return;
                 State->HitActors.Add(T);HadAccepted=true;
-                ImpactFeedback(TEXT("damageable"));
+                ImpactFeedback(TEXT("damageable"),HasClass(T,TEXT("BP_Combat_Dummy_C"))?3:HasClass(T,TEXT("BP_Combat_DamageableBox_C"))?6:9,Point);
                 if(Diag.Mode)Diag.Note(EBladeDiagReason::Accepted,Hit,SamplePos,Point,FString::Printf(TEXT("dispatchedDamage=%.2f hpBefore=%s hpAfter=%s"),
                     Damage,*BladeHPText(Before),*BladeHPText(BladeHP(T))));
                 UE_LOG(LogTemp,Log,TEXT("LSArena: blade swept hit %s damage %.1f"),*T->GetName(),Damage);
@@ -958,7 +1031,7 @@ void ULSArenaBridge::UpdateSlash(float DeltaTime)
         // Optional scenery contact probe: same blade and active interval, bounded
         // to 24 static sweeps, no object mask or hit dispatch changes.
         // A rejected damageable or unrelated sight blocker alone never shakes.
-        if(!State->bImpactFeedbackSent&&State->bImpactShakeOnSurfaces&&State->ImpactShakeIntensity>0.f&&
+        if(!State->bImpactFeedbackSent&&State->bImpactShakeOnSurfaces&&(State->ImpactShakeIntensity>0.f||State->ImpactSFXVolume>0.f)&&
            State->SurfaceProbeCount<24&&(Step%FMath::Max(1,Steps/4)==0||Step==Steps))
         {
             ++State->SurfaceProbeCount;
@@ -968,7 +1041,7 @@ void ULSArenaBridge::UpdateSlash(float DeltaTime)
             {
                 const auto* Component=Solid.GetComponent();
                 if(IsValid(Component)&&Component->GetCollisionResponseToChannel(ECC_Visibility)==ECR_Block)
-                    ImpactFeedback(TEXT("scenery"));
+                    ImpactFeedback(TEXT("scenery"),3,Solid.ImpactPoint);
             }
         }
         // Closed = gray; queried open = cyan (empty), yellow (rejected

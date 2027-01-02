@@ -22,6 +22,13 @@ bool ULSOptionsLibrary::IsValidOptions(const FLSOptions& O)
         O.FOV>=60.0f && O.FOV<=120.0f &&
         FMath::IsFinite(O.ImpactShakeIntensity) && O.ImpactShakeIntensity>=0.f && O.ImpactShakeIntensity<=2.f &&
         O.ImpactShakeDurationMS>=60 && O.ImpactShakeDurationMS<=250 &&
+        FMath::IsFinite(O.FirstPersonSwordSize) && O.FirstPersonSwordSize>=.4f && O.FirstPersonSwordSize<=1.f &&
+        FMath::IsFinite(O.FirstPersonSwordMotion) && O.FirstPersonSwordMotion>=0.f && O.FirstPersonSwordMotion<=1.f &&
+        FMath::IsFinite(O.FirstPersonSwordRightCM) && O.FirstPersonSwordRightCM>=10.f && O.FirstPersonSwordRightCM<=42.f &&
+        FMath::IsFinite(O.FirstPersonSwordDownCM) && O.FirstPersonSwordDownCM>=10.f && O.FirstPersonSwordDownCM<=42.f &&
+        FMath::IsFinite(O.SwordSwingVolume)&&O.SwordSwingVolume>=0.f&&O.SwordSwingVolume<=1.5f&&
+        FMath::IsFinite(O.SwordImpactVolume)&&O.SwordImpactVolume>=0.f&&O.SwordImpactVolume<=1.5f&&
+        FMath::IsFinite(O.SwordChargeVolume)&&O.SwordChargeVolume>=0.f&&O.SwordChargeVolume<=1.5f&&
         (O.GraphicsProfile==ELSGraphicsProfile::Laptop||O.GraphicsProfile==ELSGraphicsProfile::Cinematic);
 }
 bool ULSOptionsLibrary::SaveOptions(const FLSOptions& O)

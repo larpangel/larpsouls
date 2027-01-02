@@ -34,6 +34,20 @@ struct FLSOptions
     int32 ImpactShakeDurationMS = 130;
     UPROPERTY(EditAnywhere, BlueprintReadWrite, Category="Experimental")
     bool bImpactShakeOnSurfaces = true;
+    UPROPERTY(EditAnywhere, BlueprintReadWrite, Category="Experimental")
+    float FirstPersonSwordSize = 0.72f;
+    UPROPERTY(EditAnywhere, BlueprintReadWrite, Category="Experimental")
+    float FirstPersonSwordMotion = 0.75f;
+    UPROPERTY(EditAnywhere, BlueprintReadWrite, Category="Experimental")
+    float FirstPersonSwordRightCM = 30.f;
+    UPROPERTY(EditAnywhere, BlueprintReadWrite, Category="Experimental")
+    float FirstPersonSwordDownCM = 29.f;
+    UPROPERTY(EditAnywhere, BlueprintReadWrite, Category="Combat Audio")
+    float SwordSwingVolume = .7f;
+    UPROPERTY(EditAnywhere, BlueprintReadWrite, Category="Combat Audio")
+    float SwordImpactVolume = .8f;
+    UPROPERTY(EditAnywhere, BlueprintReadWrite, Category="Combat Audio")
+    float SwordChargeVolume = .55f;
 };
 
 // Intent-only user preferences. These are not a claim that the existing
