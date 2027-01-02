@@ -2,6 +2,15 @@
 #include "contact_geometry.hpp"
 #include "sword_defense.hpp"
 namespace larpsouls::combat::adaptive_guard {
+// Virtual mannequin guard presentation; never changes collision authority.
+struct PoseTuning {
+    double horizon, gap, shift, turn, follow, blend, raise;
+    double shoulder, elbow, wrist, minReachDot;
+};
+inline constexpr PoseTuning pose_tuning(bool responsive){
+    return responsive ? PoseTuning{.20,95.,44.,58.,34.,36.,30.,72.,82.,55.,-.12}
+                      : PoseTuning{.14,65.,22.,20.,16.,14.,18.,42.,65.,32.,.1};
+}
 struct Threat{
     std::uint64_t id=0;
     double distance2=0.;

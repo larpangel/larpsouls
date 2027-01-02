@@ -1,4 +1,5 @@
 #include "larpsouls/adaptive_guard.hpp"
+#include "larpsouls/animation_timing.hpp"
 #include <cassert>
 #include <cstdio>
 #include <vector>
@@ -69,5 +70,33 @@ int main(){
         assert(h<=g+1e-7);
         assert(h<=std::max(0.,g-22.)+1e-7);++geometry;
     }
+    const auto legacy=a::pose_tuning(false),responsive=a::pose_tuning(true);
+    assert(legacy.shift==22.&&legacy.turn==20.&&legacy.follow==16.);
+    assert(responsive.shift==44.&&responsive.turn==58.&&responsive.shoulder<=72.);
+    int response=0;
+    for(double dt:{1./15.,1./30.,1./60.,1./120.,1./240.}){
+        double elapsed=0.,oldTarget=0.,newTarget=0.,oldBlend=0.,newBlend=0.;
+        for(int i=0;i<60;++i){
+            using combat::animation::smooth_alpha;
+            elapsed+=dt;
+            oldTarget+=(1.-oldTarget)*smooth_alpha(dt,legacy.follow);
+            newTarget=i==0?1.:newTarget+(1.-newTarget)*smooth_alpha(dt,responsive.follow);
+            oldBlend+=(1.-oldBlend)*smooth_alpha(dt,legacy.blend);
+            newBlend+=(1.-newBlend)*smooth_alpha(dt,responsive.blend);
+            const double old=oldTarget*oldBlend*std::min(1.,legacy.raise*elapsed);
+            const double improved=newTarget*newBlend*std::min(1.,responsive.raise*elapsed);
+            assert(improved>=old-1e-12);
+            if(elapsed>=.1)assert(improved>=.97);
+            ++response;
+        }
+    }
+    for(int i=0;i<100000;++i){
+        contact::V d0{v(rng),v(rng),v(rng)};
+        auto x=a::limited_offset(d0,responsive.shift);
+        assert(x.length()<=responsive.shift+1e-10);
+        assert(x.length()+1e-10>=a::limited_offset(d0,legacy.shift).length());
+        ++response;
+    }
+    std::printf("responsive guard checks=%d\n",response);
     std::printf("adaptive outcomes=%d selection=%d bounded offsets=%d timing=%d virtual gap checks=%d and 6 fixed state checks\n",outcomes,selection,offsets,timing,geometry);
 }

@@ -1222,7 +1222,8 @@ void ULSArmedEnemies::PreparePlayerGuard(ACharacter* Player,float DeltaSeconds)
     // Non-authoritative animation forecast from the current authored grip.
     // Choose a reachable future contact station, then guide the existing arm IK.
     FLSBladeArc Future(EnemyCurrent,EnemyCurrent);
-    const double Horizon=FMath::Min3(.14,.20*B.ActiveDuration,(B.Duel.close-Phase)*B.ActiveDuration);
+    const auto Tuning=ag::pose_tuning(GLSGuardPoseResponsive.GetValueOnGameThread()!=0);
+    const double Horizon=FMath::Min3(Tuning.horizon,.20*B.ActiveDuration,(B.Duel.close-Phase)*B.ActiveDuration);
     const bool Forecast=Horizon>.01&&Future.Forecast(B.Graph->SteelClip(),B.Sword->GetRelativeTransform(),
         Phase,Phase+Horizon/B.ActiveDuration,Enemy->GetVelocity()*Horizon);
     double BestGap=1.e20;c::Pair Pair;FVector EnemyAxis=FVector::ZeroVector;
@@ -1235,16 +1236,16 @@ void ULSArmedEnemies::PreparePlayerGuard(ACharacter* Player,float DeltaSeconds)
         const double D=(P.a-P.b).length();
         if(D<BestGap){BestGap=D;Pair=P;EnemyAxis=(Z-A).GetSafeNormal();}
     }
-    if(BestGap<=65.&&!EnemyAxis.IsNearlyZero())
+    if(BestGap<=Tuning.gap&&!EnemyAxis.IsNearlyZero())
     {
         const FVector CurrentDir=(Tip-Base).GetSafeNormal();
         const FVector Desired=(CurrentDir-EnemyAxis*FVector::DotProduct(CurrentDir,EnemyAxis)).GetSafeNormal();
         FQuat Turn=Desired.IsNearlyZero()?FQuat::Identity:FQuat::FindBetweenNormals(CurrentDir,Desired).GetNormalized();
         const double Angle=Turn.AngularDistance(FQuat::Identity);
-        if(Angle>FMath::DegreesToRadians(20.))
-            Turn=FQuat::Slerp(FQuat::Identity,Turn,FMath::DegreesToRadians(20.)/Angle).GetNormalized();
+        if(Angle>FMath::DegreesToRadians(Tuning.turn))
+            Turn=FQuat::Slerp(FQuat::Identity,Turn,FMath::DegreesToRadians(Tuning.turn)/Angle).GetNormalized();
         const FVector AdjustedStation=Hand.GetLocation()+Turn.RotateVector(UE(Pair.a)-Hand.GetLocation());
-        const FVector Shift=UE(ag::limited_offset(V(UE(Pair.b)-AdjustedStation),22.));
+        const FVector Shift=UE(ag::limited_offset(V(UE(Pair.b)-AdjustedStation),Tuning.shift));
         FTransform Target((Turn*Hand.GetRotation()).GetNormalized(),Hand.GetLocation()+Shift,Hand.GetScale3D());
         if(LSArmed::Clear(World,Enemy,Player,Player->GetActorLocation(),Target.GetLocation()))
         {

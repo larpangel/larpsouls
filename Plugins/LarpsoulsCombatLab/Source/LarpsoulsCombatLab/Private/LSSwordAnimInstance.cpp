@@ -1,5 +1,6 @@
 #include "LSSwordAnimInstance.h"
 #include "larpsouls/animation_timing.hpp"
+#include "LSAdaptiveGuard.h"
 #include "LSWeaponVisualSettings.h"
 #include "DrawDebugHelpers.h"
 #include "HAL/IConsoleManager.h"
@@ -137,8 +138,9 @@ FQuat SteelLimit(const FQuat& From,const FQuat& To,double Degrees)
 // Solve on the authored impact rotations, then blend the local result into
 // the currently playing pose. No changes to hierarchy, lengths or root motion.
 bool SteelArm(FCompactPose& Pose,int32 Side,
-              const FTransform& Target,FTransform& Reached)
+              const FTransform& Target,FTransform& Reached,bool ResponsiveGuard=false)
 {
+    const auto Limits=larpsouls::combat::adaptive_guard::pose_tuning(ResponsiveGuard);
     const auto& Bones=Pose.GetBoneContainer();
     auto Index=[&](int32 Offset)
     {
@@ -160,7 +162,7 @@ bool SteelArm(FCompactPose& Pose,int32 Side,
     if(X<1.||Y<1.||Target.ContainsNaN())return false;
     const FVector ToGoal=Target.GetLocation()-A;
     const FVector Direction=ToGoal.GetSafeNormal(),OldDirection=(AB+BC).GetSafeNormal();
-    if(Direction.IsNearlyZero()||OldDirection.IsNearlyZero()||FVector::DotProduct(Direction,OldDirection)<.1)return false;
+    if(Direction.IsNearlyZero()||OldDirection.IsNearlyZero()||FVector::DotProduct(Direction,OldDirection)<Limits.minReachDot)return false;
     // Transport the authored bend plane to the new reach axis without adding roll.
     FVector Bend=FVector::VectorPlaneProject(AB,OldDirection);
     if(Bend.SizeSquared()<.04)
@@ -179,15 +181,15 @@ bool SteelArm(FCompactPose& Pose,int32 Side,
     // Carry both bones through the same plane transport first. Then the
     // difference between their swings is pure flexion about the elbow axis.
     const FQuat Unclamped=(FQuat::FindBetweenVectors(Transport.RotateVector(AB),NewAB)*Transport).GetNormalized();
-    const FQuat ShoulderDelta=SteelLimit(FQuat::Identity,Unclamped,42.);
+    const FQuat ShoulderDelta=SteelLimit(FQuat::Identity,Unclamped,Limits.shoulder);
     const FQuat NewUpper=(ShoulderDelta*Start.GetRotation()).GetNormalized();
     // Change flexion about the elbow hinge only, even if shoulder rotation saturates.
     const FQuat BendDelta=FQuat::FindBetweenVectors(Unclamped.RotateVector(BC),NewBC);
     U.SetRotation((Shoulder.GetRotation().Inverse()*NewUpper).GetNormalized());
     L.SetRotation(SteelLimit(LowerReference,((Unclamped*Start.GetRotation()).Inverse()*BendDelta*
-        Unclamped*Elbow.GetRotation()).GetNormalized(),65.));
+        Unclamped*Elbow.GetRotation()).GetNormalized(),Limits.elbow));
     const FTransform SolvedLower=L*(U*Shoulder);
-    H.SetRotation(SteelLimit(HandReference,(SolvedLower.GetRotation().Inverse()*Target.GetRotation()).GetNormalized(),32.));
+    H.SetRotation(SteelLimit(HandReference,(SolvedLower.GetRotation().Inverse()*Target.GetRotation()).GetNormalized(),Limits.wrist));
     Reached=H*SolvedLower;
     if(Reached.ContainsNaN())return false;
     Pose[Upper]=U;Pose[Lower]=L;Pose[Hand]=H;
@@ -245,7 +247,9 @@ protected:
         // Copy only POD pose inputs on the game thread. Evaluation can run on workers.
         ContactWeight=0.;
         const bool Assist=A->bAdaptiveGuard&&A->bDefenseVisual&&Grounded&&Dt<=.125f;
-        GuardAssistWeight=FMath::Lerp(GuardAssistWeight,Assist?1.f:0.f,float(larpsouls::combat::animation::smooth_alpha(Dt,14.)));
+        ResponsiveGuard=GLSAdaptiveGuard.GetValueOnGameThread()!=0&&GLSGuardPoseResponsive.GetValueOnGameThread()!=0;
+        const auto GuardTuning=larpsouls::combat::adaptive_guard::pose_tuning(ResponsiveGuard);
+        GuardAssistWeight=FMath::Lerp(GuardAssistWeight,Assist?1.f:0.f,float(larpsouls::combat::animation::smooth_alpha(Dt,Assist?GuardTuning.blend:14.)));
         if(auto* Mesh=A->GetSkelMeshComponent())GuardAssistGoal=A->AdaptiveGuardWorld.GetRelativeTransform(Mesh->GetComponentTransform());
         if(A->SteelAge<A->SteelHold+SteelRelease)
         {
@@ -314,7 +318,9 @@ protected:
             ReleaseTime+=Step;
             if(!Attacking||ReleaseTime>.04)ChargeWeight=FMath::FInterpConstantTo(ChargeWeight,0.f,Step,12.5f);
         }
-        GuardWeight=FMath::FInterpConstantTo(GuardWeight,(Guarding&&GuardClip&&!Attacking&&!Charging)?1.f:0.f,Step,18.f);
+        const bool RaisingGuard=Guarding&&GuardClip&&!Attacking&&!Charging;
+        const auto GuardTuning=larpsouls::combat::adaptive_guard::pose_tuning(ResponsiveGuard);
+        GuardWeight=FMath::FInterpConstantTo(GuardWeight,RaisingGuard?1.f:0.f,Step,RaisingGuard?float(GuardTuning.raise):18.f);
         if(Falling){AirTime=WasFalling?AirTime+Step:0.;LandTime=100.;}
         else if(WasFalling){LandTime=0.;AirTime=0.;}
         else LandTime+=Step;
@@ -401,7 +407,7 @@ protected:
         {
             FPoseContext Corrected(Output);Corrected=Output;
             FTransform Reached;
-            if(SteelArm(Corrected.Pose,0,GuardAssistGoal,Reached))
+            if(SteelArm(Corrected.Pose,0,GuardAssistGoal,Reached,ResponsiveGuard))
             {
                 FAnimationPoseData Live(Output),Goal(Corrected);
                 FAnimationRuntime::BlendTwoPosesTogetherInPlace(Live,Goal,1.f-FMath::Clamp(GuardAssistWeight*GuardWeight,0.f,1.f));
@@ -440,6 +446,7 @@ protected:
 private:
     FTransform ContactGoal=FTransform::Identity,ContactGrip=FTransform::Identity,GuardAssistGoal=FTransform::Identity;
     float GuardAssistWeight=0.f;
+    bool ResponsiveGuard=false;
     UAnimSequence* ContactClip=nullptr;
     double ContactPhase=-1.,ContactPitch=0.;
     bool TwoHands=false;
@@ -569,7 +576,10 @@ void ULSSwordAnimInstance::SetAdaptiveGuardTarget(const FTransform& HandWorld,fl
         AdaptiveGuardWorld=Mesh?Mesh->GetSocketTransform(TEXT("hand_r"),RTS_World):HandWorld;
     }
     if(AdaptiveGuardWorld.ContainsNaN())AdaptiveGuardWorld=HandWorld;
-    const double A=larpsouls::combat::animation::smooth_alpha(Dt,16.);
+    const bool Responsive=GLSGuardPoseResponsive.GetValueOnGameThread()!=0;
+    const auto GuardTuning=larpsouls::combat::adaptive_guard::pose_tuning(Responsive);
+    // One controlled blend on acquisition, rather than two competing slow filters.
+    const double A=Responsive&&!bAdaptiveGuard?1.:larpsouls::combat::animation::smooth_alpha(Dt,GuardTuning.follow);
     AdaptiveGuardWorld=FTransform(FQuat::Slerp(AdaptiveGuardWorld.GetRotation(),HandWorld.GetRotation(),A).GetNormalized(),
         FMath::Lerp(AdaptiveGuardWorld.GetLocation(),HandWorld.GetLocation(),A),HandWorld.GetScale3D());
     bAdaptiveGuard=true;
