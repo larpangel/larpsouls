@@ -1,4 +1,5 @@
 #include "LSArenaBridge.h"
+#include "LSSwordAnimInstance.h"
 #include "LSWeaponVisualSettings.h"
 #include "Camera/CameraComponent.h"
 #include "Components/SkeletalMeshComponent.h"
@@ -93,7 +94,8 @@ struct FLSArenaRuntime
     float BaseSpeed=0.f,OurSpeed=0.f,SpendSeconds=0.f;
     double LockRemainder=0.0;
     bool bSprintActive=false,bInputsBlocked=false,bNormalHeld=false;
-    bool bCharging=false,bSkillSwing=false;
+    bool bCharging=false,bSkillSwing=false,bSwordV5=false;
+    TWeakObjectPtr<UClass> PreviousAnimClass;
     float SkillFraction=0.f;
     double SwingDuration=0.,ActiveOpen=0.,ActiveClose=0.;
     FVector BladeBaseLocal=FVector(0,0,13),BladeTipLocal=FVector(0,0,90);
@@ -165,6 +167,15 @@ bool ULSArenaBridge::Attach(APlayerController* PC,ACharacter* C)
     FModifyContextOptions Opt;Opt.bIgnoreAllPressedKeysUntilRelease=true;
     Sub->AddMappingContext(Context,100,Opt);
     SetupSword();
+    // Only cut over after every absolute sequence has been checked against this rig.
+    if(Sword&&GetDefault<ULSWeaponVisualSettings>()->bUseSwordV5&&C->GetMesh()&&!C->GetCurrentMontage()&&ULSSwordAnimInstance::Preflight(C->GetMesh()))
+    {
+        auto* Mesh=C->GetMesh();State->PreviousAnimClass=Mesh->GetAnimClass();
+        Mesh->SetAnimInstanceClass(ULSSwordAnimInstance::StaticClass());
+        if(auto* A=Cast<ULSSwordAnimInstance>(Mesh->GetAnimInstance());A&&A->IsReady())
+        {State->bSwordV5=true;UE_LOG(LogTemp,Log,TEXT("LSArena: v5 sword locomotion active"));}
+        else {Mesh->SetAnimInstanceClass(State->PreviousAnimClass.Get());State->PreviousAnimClass.Reset();UE_LOG(LogTemp,Warning,TEXT("LSArena: v5 cutover failed; retaining v4"));}
+    }
     PostActorTickHandle=FWorldDelegates::OnWorldPostActorTick.AddUObject(this,&ULSArenaBridge::SampleSlashAfterActors);
     Hint(TEXT("Combat Lab: Ctrl sprint | Shift evade | Q lock | hold RMB + LMB"));
     return true;
@@ -316,11 +327,16 @@ void ULSArenaBridge::Tick(float DeltaTime)
         Q.Reset();
     }
     UpdateSprint(DeltaTime);UpdateLock(DeltaTime);UpdateGuard();UpdateSword(DeltaTime);
+    if(State->bSwordV5)
+        if(auto* A=Cast<ULSSwordAnimInstance>(C->GetMesh()->GetAnimInstance()))
+            A->SetCombatVisualState(State->bSprintActive,State->bCharging,State->AttackMontage.IsValid());
 }
 void ULSArenaBridge::Detach()
 {
     if(PostActorTickHandle.IsValid()){FWorldDelegates::OnWorldPostActorTick.Remove(PostActorTickHandle);PostActorTickHandle.Reset();}
     if(State)ClearInputs();
+    if(State&&State->bSwordV5&&Pawn.IsValid()&&Pawn->GetMesh()&&Cast<ULSSwordAnimInstance>(Pawn->GetMesh()->GetAnimInstance()))
+        Pawn->GetMesh()->SetAnimInstanceClass(State->PreviousAnimClass.Get());
     if(LocalInput.IsValid()&&Context)LocalInput->RemoveMappingContext(Context);
     if(Input.IsValid())for(uint32 ID:BindingHandles)Input->RemoveBindingByHandle(ID);
     BindingHandles.Reset();Context=nullptr;
@@ -394,7 +410,12 @@ bool ULSArenaBridge::StartSlash(bool bSkill,float Fraction)
     if(!Mesh||!Mesh->DoesSocketExist(S->HandSocket))return false;
     const bool bMoving=Pawn->GetVelocity().SizeSquared2D()>2500.f||!MovementAxes().IsNearlyZero();
     UAnimSequence* Sequence=bMoving?(bSkill?S->SkillAnimation.LoadSynchronous():S->NormalAnimation.LoadSynchronous()):(bSkill?S->PlantedSkillAnimation.LoadSynchronous():S->PlantedNormalAnimation.LoadSynchronous());
-    if(!Anim||!Sequence||!Sequence->IsValidAdditive()||Sequence->GetPlayLength()<=0.f)
+    if(State->bSwordV5)
+    {
+        if(auto* SwordAnim=Cast<ULSSwordAnimInstance>(Anim))Sequence=SwordAnim->AttackClip(bSkill);
+        else return false;
+    }
+    if(!Anim||!Sequence||Sequence->IsValidAdditive()==State->bSwordV5||Sequence->GetPlayLength()<=0.f)
     {Hint(TEXT("Sword animation not available"));return false;}
     // The skill window follows the accepted Technique clock; the normal window
     // remains author-tunable. Normalize once per swing to the actual montage.
@@ -405,9 +426,10 @@ bool ULSArenaBridge::StartSlash(bool bSkill,float Fraction)
     if(!FMath::IsFinite(Open)||!FMath::IsFinite(Close)||Open<0.||Close>1.||Open>=Close||
        S->BladeBaseLocal.ContainsNaN()||S->BladeTipLocal.ContainsNaN()||S->BladeBaseLocal.Equals(S->BladeTipLocal))return false;
     StopGuard();
-    UAnimMontage* Montage=Anim->PlaySlotAnimationAsDynamicMontage(Sequence,S->AnimationSlot,.04f,.08f,Sequence->GetPlayLength()/Duration,1,0.f,0.f);
+    UAnimMontage* Montage=Anim->PlaySlotAnimationAsDynamicMontage(Sequence,State->bSwordV5?ULSSwordAnimInstance::SwordSlot:S->AnimationSlot,.04f,.08f,Sequence->GetPlayLength()/Duration,1,0.f,0.f);
     if(!Montage)return false;
     State->AttackMontage=Montage;State->bSkillSwing=bSkill;State->SkillFraction=Fraction;
+    if(auto* A=Cast<ULSSwordAnimInstance>(Anim))A->SetCombatVisualState(State->bSprintActive,false,true);
     State->SwingDuration=Duration;State->ActiveOpen=Open;State->ActiveClose=Close;
     State->BladeBaseLocal=S->BladeBaseLocal;State->BladeTipLocal=S->BladeTipLocal;
     State->SweepRadius=FMath::Clamp(S->BladeSweepRadius,1.f,15.f);
@@ -509,6 +531,7 @@ void ULSArenaBridge::UpdateSlash(float DeltaTime)
     auto* Montage=State->AttackMontage.Get();
     const auto* S=GetDefault<ULSWeaponVisualSettings>();
     if(!Anim||!Anim->Montage_IsPlaying(Montage)||!AliveAndControlled()||
+       (State->bSwordV5&&Anim->GetCurrentActiveMontage()&&Anim->GetCurrentActiveMontage()!=Montage)||
        Mesh!=Pawn->GetMesh()||!Mesh->DoesSocketExist(S->HandSocket)||Montage->GetPlayLength()<=0.f)
     {StopSlash();return;}
 
@@ -652,7 +675,7 @@ void ULSArenaBridge::StopGuard()
 }
 void ULSArenaBridge::UpdateGuard()
 {
-    if(!State||!AliveAndControlled()||State->AttackMontage.IsValid()||!Pawn.IsValid()||!Sword)return;
+    if(!State||State->bSwordV5||!AliveAndControlled()||State->AttackMontage.IsValid()||!Pawn.IsValid()||!Sword)return;
     auto* A=Pawn->GetMesh()->GetAnimInstance();if(!A)return;
     auto* Current=Pawn->GetCurrentMontage();
     if(Current&&Current!=State->GuardMontage.Get())return;

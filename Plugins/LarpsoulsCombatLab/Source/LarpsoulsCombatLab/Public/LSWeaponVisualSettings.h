@@ -40,6 +40,8 @@ public:
     UPROPERTY(Config,EditAnywhere,Category="Combat",meta=(ClampMin="0",ClampMax="10")) float NormalDamage=1.f;
     UPROPERTY(Config,EditAnywhere,Category="Combat",meta=(ClampMin="0",ClampMax="10")) float SkillDamage=2.f;
     UPROPERTY(Config,EditAnywhere,Category="Combat",meta=(ClampMin="1",ClampMax="15")) float BladeSweepRadius=5.f;
+    // Absolute native v5 graph; unavailable assets fall back atomically to v4.
+    UPROPERTY(Config,EditAnywhere,Category="Animation") bool bUseSwordV5=true;
     UPROPERTY(Config,EditAnywhere,Category="Combat") FVector BladeBaseLocal=FVector(0,0,13);
     UPROPERTY(Config,EditAnywhere,Category="Combat") FVector BladeTipLocal=FVector(0,0,90);
     UPROPERTY(Config,EditAnywhere,Category="Combat",meta=(ClampMin="0",ClampMax="1")) float NormalActiveOpen=.34f;
