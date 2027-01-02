@@ -6,7 +6,7 @@ class UStaticMesh;
 class UMaterialInterface;
 class UAnimSequence;
 
-// A replaceable visual only. Does not change collision or damage.
+// Replaceable visual, animation timing, and matching blade collision geometry.
 UCLASS(Config=Game,DefaultConfig,meta=(DisplayName="Larpsouls Sword Visual"))
 class LARPSOULSCOMBATLAB_API ULSWeaponVisualSettings : public UDeveloperSettings
 {
@@ -40,6 +40,10 @@ public:
     UPROPERTY(Config,EditAnywhere,Category="Combat",meta=(ClampMin="0",ClampMax="10")) float NormalDamage=1.f;
     UPROPERTY(Config,EditAnywhere,Category="Combat",meta=(ClampMin="0",ClampMax="10")) float SkillDamage=2.f;
     UPROPERTY(Config,EditAnywhere,Category="Combat",meta=(ClampMin="1",ClampMax="15")) float BladeSweepRadius=5.f;
+    UPROPERTY(Config,EditAnywhere,Category="Combat") FVector BladeBaseLocal=FVector(0,0,13);
+    UPROPERTY(Config,EditAnywhere,Category="Combat") FVector BladeTipLocal=FVector(0,0,90);
+    UPROPERTY(Config,EditAnywhere,Category="Combat",meta=(ClampMin="0",ClampMax="1")) float NormalActiveOpen=.34f;
+    UPROPERTY(Config,EditAnywhere,Category="Combat",meta=(ClampMin="0",ClampMax="1")) float NormalActiveClose=.61f;
     UPROPERTY(Config,EditAnywhere,Category="Combat",meta=(ClampMin="0.1",ClampMax="1")) float AttackSprintMultiplier=.88f;
 };
 

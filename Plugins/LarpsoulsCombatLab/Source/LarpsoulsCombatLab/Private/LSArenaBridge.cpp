@@ -13,6 +13,7 @@
 #include "Components/PointLightComponent.h"
 #include "LarpsoulsTechniqueComponent.h"
 #include "larpsouls/target_and_movement.hpp"
+#include "larpsouls/blade_sweep.hpp"
 #include "EnhancedInputComponent.h"
 #include "EnhancedInputSubsystems.h"
 #include "InputAction.h"
@@ -93,7 +94,10 @@ struct FLSArenaRuntime
     double LockRemainder=0.0;
     bool bSprintActive=false,bInputsBlocked=false,bNormalHeld=false;
     bool bCharging=false,bSkillSwing=false;
-    float SwingTime=-1.f,SkillFraction=0.f;
+    float SkillFraction=0.f;
+    double SwingDuration=0.,ActiveOpen=0.,ActiveClose=0.;
+    FVector BladeBaseLocal=FVector(0,0,13),BladeTipLocal=FVector(0,0,90);
+    float SweepRadius=5.f;
     TWeakObjectPtr<UAnimMontage> AttackMontage,GuardMontage;
     bool bGuardCharging=false,bEnergyActive=false,bRotationOverride=false,bOldOrient=false,bOldUseYaw=false;
     TArray<FTrailSample> TrailSamples;
@@ -101,8 +105,12 @@ struct FLSArenaRuntime
     float BaseMinY=0.f,BaseMaxY=0.f,TipMinY=0.f,TipMaxY=0.f,TipMinX=0.f,TipMaxX=0.f;
     int32 ArcSamples=0;
     TSet<TWeakObjectPtr<AActor>> HitActors;
-    FTransform PreviousBlade;
+    FTransform PreviousBlade,PreviousPawn;
+    double PreviousNormalized=0.;
     bool bPreviousBladeValid=false;
+    TWeakObjectPtr<USkeletalMeshComponent> SwingMesh;
+    EVisibilityBasedAnimTickOption OldAnimTickOption=EVisibilityBasedAnimTickOption::AlwaysTickPoseAndRefreshBones;
+    bool bOldUpdateRateOptimization=false;
 };
 void FLSArenaRuntimeDeleter::operator()(FLSArenaRuntime* Ptr) const { delete Ptr; }
 ULSArenaBridge::ULSArenaBridge()=default;
@@ -134,6 +142,7 @@ bool ULSArenaBridge::Attach(APlayerController* PC,ACharacter* C)
     Technique->OnChargeStarted.AddDynamic(this,&ULSArenaBridge::ChargeStarted);
     Technique->OnChargeCancelled.AddDynamic(this,&ULSArenaBridge::ChargeCancelled);
     Technique->OnSkillAccepted.AddDynamic(this,&ULSArenaBridge::SkillAccepted);
+    Technique->OnTechniqueBoundary.AddDynamic(this,&ULSArenaBridge::TechniqueBoundary);
     Context=NewObject<UInputMappingContext>(this);
     auto Bind=[&](FKey K,void(ULSArenaBridge::*Down)(),void(ULSArenaBridge::*Up)())
     {
@@ -156,6 +165,7 @@ bool ULSArenaBridge::Attach(APlayerController* PC,ACharacter* C)
     FModifyContextOptions Opt;Opt.bIgnoreAllPressedKeysUntilRelease=true;
     Sub->AddMappingContext(Context,100,Opt);
     SetupSword();
+    PostActorTickHandle=FWorldDelegates::OnWorldPostActorTick.AddUObject(this,&ULSArenaBridge::SampleSlashAfterActors);
     Hint(TEXT("Combat Lab: Ctrl sprint | Shift evade | Q lock | hold RMB + LMB"));
     return true;
 }
@@ -305,10 +315,11 @@ void ULSArenaBridge::Tick(float DeltaTime)
         }
         Q.Reset();
     }
-    UpdateSprint(DeltaTime);UpdateLock(DeltaTime);UpdateSlash(DeltaTime);UpdateGuard();UpdateSword(DeltaTime);UpdateTrail(DeltaTime);
+    UpdateSprint(DeltaTime);UpdateLock(DeltaTime);UpdateGuard();UpdateSword(DeltaTime);
 }
 void ULSArenaBridge::Detach()
 {
+    if(PostActorTickHandle.IsValid()){FWorldDelegates::OnWorldPostActorTick.Remove(PostActorTickHandle);PostActorTickHandle.Reset();}
     if(State)ClearInputs();
     if(LocalInput.IsValid()&&Context)LocalInput->RemoveMappingContext(Context);
     if(Input.IsValid())for(uint32 ID:BindingHandles)Input->RemoveBindingByHandle(ID);
@@ -378,33 +389,63 @@ bool ULSArenaBridge::StartSlash(bool bSkill,float Fraction)
 {
     if(!State||State->AttackMontage.IsValid()||!AliveAndControlled()||!Sword)return false;
     const auto* S=GetDefault<ULSWeaponVisualSettings>();
-    auto* Anim=Pawn->GetMesh()->GetAnimInstance();
+    auto* Mesh=Pawn->GetMesh();
+    auto* Anim=Mesh?Mesh->GetAnimInstance():nullptr;
+    if(!Mesh||!Mesh->DoesSocketExist(S->HandSocket))return false;
     const bool bMoving=Pawn->GetVelocity().SizeSquared2D()>2500.f||!MovementAxes().IsNearlyZero();
     UAnimSequence* Sequence=bMoving?(bSkill?S->SkillAnimation.LoadSynchronous():S->NormalAnimation.LoadSynchronous()):(bSkill?S->PlantedSkillAnimation.LoadSynchronous():S->PlantedNormalAnimation.LoadSynchronous());
     if(!Anim||!Sequence||!Sequence->IsValidAdditive()||Sequence->GetPlayLength()<=0.f)
     {Hint(TEXT("Sword animation not available"));return false;}
+    // The skill window follows the accepted Technique clock; the normal window
+    // remains author-tunable. Normalize once per swing to the actual montage.
     const float Duration=FMath::Max(.1f,bSkill?S->SkillSwingSeconds:S->NormalSwingSeconds);
+    if(!FMath::IsFinite(Duration)||(bSkill&&!Technique)||!FMath::IsFinite(S->BladeSweepRadius))return false;
+    const double Open=bSkill?Technique->Tuning.WindupMS/(Duration*1000.):S->NormalActiveOpen;
+    const double Close=bSkill?(static_cast<double>(Technique->Tuning.WindupMS)+Technique->Tuning.ActiveMS)/(Duration*1000.):S->NormalActiveClose;
+    if(!FMath::IsFinite(Open)||!FMath::IsFinite(Close)||Open<0.||Close>1.||Open>=Close||
+       S->BladeBaseLocal.ContainsNaN()||S->BladeTipLocal.ContainsNaN()||S->BladeBaseLocal.Equals(S->BladeTipLocal))return false;
     StopGuard();
     UAnimMontage* Montage=Anim->PlaySlotAnimationAsDynamicMontage(Sequence,S->AnimationSlot,.04f,.08f,Sequence->GetPlayLength()/Duration,1,0.f,0.f);
     if(!Montage)return false;
-    State->AttackMontage=Montage;State->SwingTime=0.f;State->bSkillSwing=bSkill;State->SkillFraction=Fraction;
+    State->AttackMontage=Montage;State->bSkillSwing=bSkill;State->SkillFraction=Fraction;
+    State->SwingDuration=Duration;State->ActiveOpen=Open;State->ActiveClose=Close;
+    State->BladeBaseLocal=S->BladeBaseLocal;State->BladeTipLocal=S->BladeTipLocal;
+    State->SweepRadius=FMath::Clamp(S->BladeSweepRadius,1.f,15.f);
+    // Offscreen/FPP sword collision still requires the actual evaluated bones.
+    // Scope the additional evaluation expense and restore the template flags.
+    State->SwingMesh=Mesh;State->OldAnimTickOption=Mesh->VisibilityBasedAnimTickOption;
+    State->bOldUpdateRateOptimization=Mesh->bEnableUpdateRateOptimizations;
+    Mesh->VisibilityBasedAnimTickOption=EVisibilityBasedAnimTickOption::AlwaysTickPoseAndRefreshBones;
+    Mesh->bEnableUpdateRateOptimizations=false;
     State->HitActors.Reset();State->TrailSamples.Reset();State->bPreviousBladeValid=false;State->ArcMin=180.f;State->ArcMax=-180.f;State->ArcSamples=0;
     State->bRotationOverride=true;State->bOldOrient=Pawn->GetCharacterMovement()->bOrientRotationToMovement;State->bOldUseYaw=Pawn->bUseControllerRotationYaw;
     Pawn->GetCharacterMovement()->bOrientRotationToMovement=false;Pawn->bUseControllerRotationYaw=true;Pawn->SetActorRotation(FRotator(0,Controller->GetControlRotation().Yaw,0));
+    // Capture the initial pose at montage time zero. Subsequent samples happen
+    // after actor/mesh ticks and include inactive frames, so entry is not lost.
+    State->PreviousBlade=Sword->GetRelativeTransform()*Mesh->GetSocketTransform(S->HandSocket,RTS_World);
+    State->PreviousPawn=Pawn->GetActorTransform();State->PreviousNormalized=0.;
+    State->bPreviousBladeValid=!State->PreviousBlade.ContainsNaN()&&!State->PreviousPawn.ContainsNaN();
     UE_LOG(LogTemp,Log,TEXT("LSArena: weighted slash %s %s"),bSkill?TEXT("skill"):TEXT("normal"),bMoving?TEXT("moving"):TEXT("planted"));
     return true;
 }
 void ULSArenaBridge::StopSlash()
 {
     if(!State)return;
-    if(Pawn.IsValid()&&State->AttackMontage.IsValid())
-        if(auto* Anim=Pawn->GetMesh()->GetAnimInstance())Anim->Montage_Stop(.08f,State->AttackMontage.Get());
-    if(State->bRotationOverride&&Pawn.IsValid()){Pawn->GetCharacterMovement()->bOrientRotationToMovement=State->bOldOrient;Pawn->bUseControllerRotationYaw=State->bOldUseYaw;}
+    if(State->AttackMontage.IsValid())
+        if(auto* Mesh=State->SwingMesh.Get())
+            if(auto* Anim=Mesh->GetAnimInstance())Anim->Montage_Stop(.08f,State->AttackMontage.Get());
+    if(State->bRotationOverride&&Pawn.IsValid()){if(auto* Move=Pawn->GetCharacterMovement())Move->bOrientRotationToMovement=State->bOldOrient;Pawn->bUseControllerRotationYaw=State->bOldUseYaw;}
     State->bRotationOverride=false;
+    if(auto* Mesh=State->SwingMesh.Get())
+    {
+        Mesh->VisibilityBasedAnimTickOption=State->OldAnimTickOption;
+        Mesh->bEnableUpdateRateOptimizations=State->bOldUpdateRateOptimization;
+    }
+    State->SwingMesh.Reset();
     if(State->ArcMax>=State->ArcMin)UE_LOG(LogTemp,Log,TEXT("LSArena: measured blade yaw span %.1f..%.1f deg"),State->ArcMin,State->ArcMax);
-    if(State->ArcSamples>0)UE_LOG(LogTemp,Log,TEXT("LSArena: actual active blade path samples=%d base width %.1f cm tip width %.1f cm tip forward %.1f..%.1f cm"),State->ArcSamples,State->BaseMaxY-State->BaseMinY,State->TipMaxY-State->TipMinY,State->TipMinX,State->TipMaxX);
+    if(State->ArcSamples>0)UE_LOG(LogTemp,Log,TEXT("LSArena: active blade path (clipped/interpolated) samples=%d base width %.1f cm tip width %.1f cm tip forward %.1f..%.1f cm"),State->ArcSamples,State->BaseMaxY-State->BaseMinY,State->TipMaxY-State->TipMinY,State->TipMinX,State->TipMaxX);
     State->ArcSamples=0;State->ArcMin=180.f;State->ArcMax=-180.f;
-    State->AttackMontage.Reset();State->SwingTime=-1.f;
+    State->AttackMontage.Reset();State->SwingDuration=0.;
     State->HitActors.Reset();State->bPreviousBladeValid=false;
 }
 namespace {
@@ -435,66 +476,168 @@ bool ApplySwordDamage(AActor* Target,AActor* Causer,float Damage,const FVector& 
     Target->ProcessEvent(F,Data);return true;
 }
 }
+void ULSArenaBridge::TechniqueBoundary(ELSCombatEvent Kind,int64 ActionID)
+{
+    (void)ActionID;
+    // A closed-but-normally-finished active window may still have an
+    // unobserved tail in the next rendered pose. Cancellation is different:
+    // never process a historical segment from an interrupted skill.
+    if(Kind==ELSCombatEvent::Cancelled&&State&&State->bSkillSwing&&State->AttackMontage.IsValid())StopSlash();
+}
+void ULSArenaBridge::SampleSlashAfterActors(UWorld* World,ELevelTick TickType,float DeltaTime)
+{
+    (void)TickType;
+    if(!World||World!=GetWorld()||!State||World->GetNetMode()!=NM_Standalone)return;
+    auto* VP=World->GetGameViewport();
+    if(!AliveAndControlled()||(VP&&VP->Viewport&&!VP->Viewport->HasFocus()))
+    {
+        StopSlash();
+        return;
+    }
+    // Explicit post-actor sampling avoids an independent subsystem tick being
+    // ahead of character movement or the evaluated skeletal socket.
+    UpdateSlash(DeltaTime);
+    UpdateTrail(DeltaTime);
+}
 void ULSArenaBridge::UpdateSlash(float DeltaTime)
 {
-    if(!State||!State->AttackMontage.IsValid()||!IsValid(Sword)||!Pawn.IsValid())return;
-    auto* Anim=Pawn->GetMesh()->GetAnimInstance();
+    if(!State)return;
+    if(!State->AttackMontage.IsValid()||!IsValid(Sword)||!Pawn.IsValid())
+    {if(State->bRotationOverride||State->SwingMesh.IsValid())StopSlash();return;}
+    auto* Mesh=State->SwingMesh.Get();
+    auto* Anim=Mesh?Mesh->GetAnimInstance():nullptr;
     auto* Montage=State->AttackMontage.Get();
-    if(!Anim||!Anim->Montage_IsPlaying(Montage)||!AliveAndControlled()){StopSlash();return;}
     const auto* S=GetDefault<ULSWeaponVisualSettings>();
-    State->SwingTime+=FMath::Max(0.f,DeltaTime);
-    const float Duration=FMath::Max(.1f,State->bSkillSwing?S->SkillSwingSeconds:S->NormalSwingSeconds);
-    const float Normalized=State->SwingTime/Duration;
-    const bool Active=State->bSkillSwing?(Technique&&Technique->GetPhase()==ELSCombatPhase::Active):
-        Normalized>=.34f&&Normalized<=.61f;
-    if(!Active){State->bPreviousBladeValid=false;return;}
-    const FTransform Current=Sword->GetComponentTransform();
-    const FVector Base=Current.TransformPosition(FVector(0,0,13)),Tip=Current.TransformPosition(FVector(0,0,90));
-    const FVector LocalBase=Pawn->GetActorTransform().InverseTransformPosition(Base),LocalTip=Pawn->GetActorTransform().InverseTransformPosition(Tip);
-    if(State->ArcSamples++==0)
-    {State->BaseMinY=State->BaseMaxY=LocalBase.Y;State->TipMinY=State->TipMaxY=LocalTip.Y;State->TipMinX=State->TipMaxX=LocalTip.X;}
-    else
+    if(!Anim||!Anim->Montage_IsPlaying(Montage)||!AliveAndControlled()||
+       Mesh!=Pawn->GetMesh()||!Mesh->DoesSocketExist(S->HandSocket)||Montage->GetPlayLength()<=0.f)
+    {StopSlash();return;}
+
+    const double Position=Anim->Montage_GetPosition(Montage);
+    if(!FMath::IsFinite(Position)){State->bPreviousBladeValid=false;return;}
+    const double Normalized=FMath::Clamp(Position/Montage->GetPlayLength(),0.,1.);
+    // Read the evaluated socket directly, not an attached component that may
+    // still have last frame's parent transform. Keep actual world movement.
+    const FTransform Current=Sword->GetRelativeTransform()*Mesh->GetSocketTransform(S->HandSocket,RTS_World);
+    const FTransform CurrentPawn=Pawn->GetActorTransform();
+    if(Current.ContainsNaN()||CurrentPawn.ContainsNaN()||!FMath::IsFinite(Normalized))
+    {State->bPreviousBladeValid=false;return;}
+
+    const bool HadPrevious=State->bPreviousBladeValid;
+    const FTransform Prev=State->PreviousBlade,PrevPawn=State->PreviousPawn;
+    const double PreviousNormalized=State->PreviousNormalized;
+    State->PreviousBlade=Current;State->PreviousPawn=CurrentPawn;
+    State->PreviousNormalized=Normalized;State->bPreviousBladeValid=true;
+    if(!HadPrevious)return;
+    if(Normalized<PreviousNormalized){StopSlash();return;}
+
+    const auto Interval=blade::clip(PreviousNormalized,Normalized,State->ActiveOpen,State->ActiveClose);
+    if(!Interval)return;
+    const double PoseAngle=Prev.GetRotation().AngularDistance(Current.GetRotation());
+    const double ActorTravel=FVector::Dist(PrevPawn.GetLocation(),CurrentPawn.GetLocation());
+    const double PoseElapsed=(Normalized-PreviousNormalized)*State->SwingDuration;
+    if(!blade::continuous(DeltaTime,ActorTravel,PoseAngle)||PoseElapsed>.125)
     {
-        State->BaseMinY=FMath::Min(State->BaseMinY,static_cast<float>(LocalBase.Y));State->BaseMaxY=FMath::Max(State->BaseMaxY,static_cast<float>(LocalBase.Y));
-        State->TipMinY=FMath::Min(State->TipMinY,static_cast<float>(LocalTip.Y));State->TipMaxY=FMath::Max(State->TipMaxY,static_cast<float>(LocalTip.Y));
-        State->TipMinX=FMath::Min(State->TipMinX,static_cast<float>(LocalTip.X));State->TipMaxX=FMath::Max(State->TipMaxX,static_cast<float>(LocalTip.X));
+        State->TrailSamples.Reset();
+        UE_LOG(LogTemp,Verbose,TEXT("LSArena: skipped discontinuous blade sample"));
+        return;
     }
-    const float Yaw=FMath::FindDeltaAngleDegrees(Pawn->GetActorRotation().Yaw,(Tip-Base).Rotation().Yaw);
-    State->ArcMin=FMath::Min(State->ArcMin,Yaw);State->ArcMax=FMath::Max(State->ArcMax,Yaw);
-    State->TrailSamples.Add({Base,Tip,0.f,State->bSkillSwing});if(State->TrailSamples.Num()>24)State->TrailSamples.RemoveAt(0);
-    const FTransform Prev=State->bPreviousBladeValid?State->PreviousBlade:Current;
-    State->PreviousBlade=Current;State->bPreviousBladeValid=true;
-    // Swept sphere samples along the actual blade; no retroactive hits outside active frames.
+
+    auto Blend=[](const FTransform& A,const FTransform& B,double Alpha)
+    {
+        return FTransform(FQuat::Slerp(A.GetRotation(),B.GetRotation(),Alpha),
+            FMath::Lerp(A.GetLocation(),B.GetLocation(),Alpha),
+            FMath::Lerp(A.GetScale3D(),B.GetScale3D(),Alpha));
+    };
+    const FTransform A=Blend(Prev,Current,Interval->begin);
+    const FTransform B=Blend(Prev,Current,Interval->end);
+    const double Extent=FMath::Max(State->BladeBaseLocal.Size(),State->BladeTipLocal.Size());
+    const double Scale=FMath::Max(A.GetScale3D().GetAbsMax(),B.GetScale3D().GetAbsMax());
+    // Translation plus rotational arc plus scale change, an upper bound on
+    // displacement of any point of this rigid, linearly interpolated blade.
+    const double Travel=FVector::Dist(A.GetLocation(),B.GetLocation())+
+        Extent*(Scale*A.GetRotation().AngularDistance(B.GetRotation())+(B.GetScale3D()-A.GetScale3D()).GetAbsMax());
+    const int32 Steps=blade::subdivisions(Travel,State->SweepRadius);
+    if(!Steps){State->TrailSamples.Reset();return;}
+
     FCollisionQueryParams Q(SCENE_QUERY_STAT(LSSwordSweep),false,Pawn.Get());
-    Q.AddIgnoredComponent(Sword.Get());
+    Q.AddIgnoredComponent(Sword.Get());Q.bFindInitialOverlaps=true;
     FCollisionObjectQueryParams Objects;
     Objects.AddObjectTypesToQuery(ECC_Pawn);Objects.AddObjectTypesToQuery(ECC_WorldDynamic);Objects.AddObjectTypesToQuery(ECC_PhysicsBody);
-    const float Radius=FMath::Clamp(S->BladeSweepRadius,1.f,15.f);
-    const auto Sphere=FCollisionShape::MakeSphere(Radius);
+    const auto Sphere=FCollisionShape::MakeSphere(State->SweepRadius);
     TArray<FHitResult> Hits;
-    auto Sweep=[&](FVector A,FVector B)
+    auto Damageable=[](AActor* T)
     {
-        Hits.Reset();GetWorld()->SweepMultiByObjectType(Hits,A,B,FQuat::Identity,Objects,Sphere,Q);
+        return HasClass(T,TEXT("BP_CombatEnemy_C"))||HasClass(T,TEXT("BP_Combat_DamageableBox_C"));
+    };
+    FCollisionQueryParams Sight(SCENE_QUERY_STAT(LSSwordSight),false,Pawn.Get());
+    Sight.AddIgnoredComponent(Sword.Get());
+    // Damageable combat actors may all be cut by the same swing, and must
+    // not hide a real wall behind their first blocking visibility response.
+    // The stock arena is small; gather them once per active frame, not per
+    // subdivision or candidate. Other scene geometry remains in the trace.
+    for(TActorIterator<AActor> It(GetWorld());It;++It)
+        if(Damageable(*It))Sight.AddIgnoredActor(*It);
+    auto Obstructed=[&](const FVector& From,const FVector& To)
+    {
+        FHitResult Block;
+        return GetWorld()->LineTraceSingleByChannel(Block,From,To,ECC_Visibility,Sight)||
+               GetWorld()->LineTraceSingleByChannel(Block,From,To,ECC_Pawn,Sight);
+    };
+
+    auto* Original=State.Get();
+    for(int32 Step=0;Step<=Steps;++Step)
+    {
+        const double Alpha=FMath::Lerp(Interval->begin,Interval->end,static_cast<double>(Step)/Steps);
+        const FTransform Pose=Blend(Prev,Current,Alpha);
+        const FTransform Body=Blend(PrevPawn,CurrentPawn,Alpha);
+        const FVector Base=Pose.TransformPosition(State->BladeBaseLocal),Tip=Pose.TransformPosition(State->BladeTipLocal);
+        const FVector LocalBase=Body.InverseTransformPosition(Base),LocalTip=Body.InverseTransformPosition(Tip);
+        if(State->ArcSamples++==0)
+        {State->BaseMinY=State->BaseMaxY=LocalBase.Y;State->TipMinY=State->TipMaxY=LocalTip.Y;State->TipMinX=State->TipMaxX=LocalTip.X;}
+        else
+        {
+            State->BaseMinY=FMath::Min(State->BaseMinY,static_cast<float>(LocalBase.Y));State->BaseMaxY=FMath::Max(State->BaseMaxY,static_cast<float>(LocalBase.Y));
+            State->TipMinY=FMath::Min(State->TipMinY,static_cast<float>(LocalTip.Y));State->TipMaxY=FMath::Max(State->TipMaxY,static_cast<float>(LocalTip.Y));
+            State->TipMinX=FMath::Min(State->TipMinX,static_cast<float>(LocalTip.X));State->TipMaxX=FMath::Max(State->TipMaxX,static_cast<float>(LocalTip.X));
+        }
+        const float Yaw=FMath::FindDeltaAngleDegrees(Body.Rotator().Yaw,(Tip-Base).Rotation().Yaw);
+        State->ArcMin=FMath::Min(State->ArcMin,Yaw);State->ArcMax=FMath::Max(State->ArcMax,Yaw);
+        // Same trail material/lifetime; just include the clipped entry/exit.
+        if((Step==0&&State->TrailSamples.IsEmpty())||Step==Steps)
+        {
+            State->TrailSamples.Add({Base,Tip,0.f,State->bSkillSwing});
+            if(State->TrailSamples.Num()>24)State->TrailSamples.RemoveAt(0);
+        }
+
+        // A capsule-sized volume along the entire blade at each bounded time
+        // slice, unlike straight per-point chords that cut inside a turn.
+        Hits.Reset();GetWorld()->SweepMultiByObjectType(Hits,Base,Tip,FQuat::Identity,Objects,Sphere,Q);
         for(const FHitResult& Hit:Hits)
         {
-            AActor* T=Hit.GetActor();if(!IsValid(T)||T==Pawn.Get()||State->HitActors.Contains(T)||!Living(T))continue;
-            if(!HasClass(T,TEXT("BP_CombatEnemy_C"))&&!HasClass(T,TEXT("BP_Combat_DamageableBox_C")))continue;
-            // Physical obstacle veto: a wall may block the sword-to-hit path.
-            FHitResult Block;FCollisionQueryParams Sight(SCENE_QUERY_STAT(LSSwordSight),false,Pawn.Get());
-            Sight.AddIgnoredComponent(Sword.Get());
-            if(GetWorld()->LineTraceSingleByChannel(Block,Current.GetLocation(),Hit.ImpactPoint,ECC_Visibility,Sight)&&Block.GetActor()!=T)continue;
-            if(State->bSkillSwing&&(!Technique||!Technique->RegisterValidatedHit(T)))continue;
+            AActor* T=Hit.GetActor();
+            if(!IsValid(T)||T==Pawn.Get()||State->HitActors.Contains(T)||!Damageable(T)||!Living(T))continue;
+            const FVector Point=Hit.bStartPenetrating?Hit.Location:Hit.ImpactPoint;
+            // Historical body and grip, not the end-of-frame grip. The extra
+            // body-to-grip test rejects arms penetrating wall geometry.
+            if(Obstructed(Body.GetLocation(),Pose.GetLocation())||
+               Obstructed(Pose.GetLocation(),Point))continue;
+
+            // SkillAccepted can only arrive after the shared clock pays its
+            // cost. This adapter uses that one accepted montage and its
+            // clipped authored window, even when a frame ends in recovery.
+            // Its per-montage hit set is authoritative for both attack types;
+            // a discrete phase-gated RegisterValidatedHit would drop the
+            // closing part of a valid frame again.
             const float Damage=State->bSkillSwing?S->SkillDamage:S->NormalDamage;
-            const FVector Impulse=(T->GetActorLocation()-Pawn->GetActorLocation()).GetSafeNormal()*150.f;
-            if(ApplySwordDamage(T,Pawn.Get(),Damage,Hit.ImpactPoint,Impulse))
-            {State->HitActors.Add(T);UE_LOG(LogTemp,Log,TEXT("LSArena: blade swept hit %s damage %.1f"),*T->GetName(),Damage);}
+            const FVector Impulse=(T->GetActorLocation()-Body.GetLocation()).GetSafeNormal()*150.f;
+            if(ApplySwordDamage(T,Pawn.Get(),Damage,Point,Impulse))
+            {
+                if(State.Get()!=Original||!State->AttackMontage.IsValid())return;
+                State->HitActors.Add(T);
+                UE_LOG(LogTemp,Log,TEXT("LSArena: blade swept hit %s damage %.1f"),*T->GetName(),Damage);
+            }
+            if(State.Get()!=Original||!State->AttackMontage.IsValid())return;
         }
-    };
-    Sweep(Current.TransformPosition(FVector(0,0,13)),Current.TransformPosition(FVector(0,0,90)));
-    for(int32 i=0;i<=10;++i)
-    {
-        const FVector P(0,0,FMath::Lerp(13.f,90.f,i/10.f));
-        Sweep(Prev.TransformPosition(P),Current.TransformPosition(P));
     }
 }
 
