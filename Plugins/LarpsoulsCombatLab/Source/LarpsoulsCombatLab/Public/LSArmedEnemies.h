@@ -5,6 +5,7 @@
 #include "LSArmedEnemies.generated.h"
 
 struct FLSArmedBot;
+struct FLSBladeBindState;
 class FLSHitReactionTracker;
 
 // Standalone template arena only. Restart PIE to change ownership or tuning.
@@ -33,9 +34,16 @@ public:
                    double GuardFrom=0.,double GuardTo=0.,double PlayerPhase=0.,double PlayerDuration=0.,
                    double PlayerOpen=0.,double PlayerClose=0.);
     bool CommitSteel(class ACharacter* Player,const struct FLSSteelImpact& Hit,double PlayerPhase);
+    bool IsBladeBindActive(const ACharacter* Player) const;
+    bool ConsumeBladeBindEdge(ACharacter* Player,bool bDown);
+    bool GetBladeBindStatus(const ACharacter* Player,int32& PlayerPresses,int32& EnemyPresses,float& Seconds) const;
+    void CancelBladeBind(const ACharacter* Player);
 private:
     void AfterActors(UWorld* World,ELevelTick TickType,float DeltaSeconds);
     TArray<TSharedPtr<FLSArmedBot>> Bots;
+    TSharedPtr<FLSBladeBindState> BladeBind;
+    void AdvanceBladeBind(ACharacter* Player,double Now);
+    void FinishBladeBind(bool bCancelled);
     TSharedPtr<FLSHitReactionTracker> HitReactions;
     FDelegateHandle TickHandle;
     double NextScan = 0;
@@ -55,7 +63,7 @@ struct FLSSteelImpact
     FVector Point=FVector::ZeroVector,Normal=FVector::ZeroVector;
     FVector ShiftA=FVector::ZeroVector,ShiftB=FVector::ZeroVector;
     float Hold=0.f;
-    double QualityA=0.,QualityB=0.;
+    double QualityA=0.,QualityB=0.,AlongA=0.,AlongB=0.;
     int32 ZoneA=0,ZoneB=0;
     bool Tapered=false;
     const TCHAR* Label=TEXT("guard");

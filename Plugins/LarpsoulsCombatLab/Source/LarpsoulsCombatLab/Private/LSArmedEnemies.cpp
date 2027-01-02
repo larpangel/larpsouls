@@ -9,6 +9,7 @@
 #include "larpsouls/armed_enemy.hpp"
 #include "larpsouls/enemy_reflex.hpp"
 #include "larpsouls/tapered_steel.hpp"
+#include "larpsouls/blade_bind.hpp"
 #include "HAL/IConsoleManager.h"
 #include "larpsouls/arena_boss.hpp"
 #include "LarpsoulsOptions.h"
@@ -28,6 +29,7 @@
 #include "GameFramework/Character.h"
 #include "GameFramework/CharacterMovementComponent.h"
 #include "GameFramework/PlayerController.h"
+#include "InputCoreTypes.h"
 #include "UObject/StructOnScope.h"
 #include "UObject/UnrealType.h"
 
@@ -68,6 +70,19 @@ struct FLSArmedBot
     FVector LastBody=FVector::ZeroVector;
 };
 
+struct FLSBladeBindState
+{
+    larpsouls::combat::bind::Contest Contest;
+    TWeakPtr<FLSArmedBot> Bot;
+    TWeakObjectPtr<ACharacter> Player;
+    TWeakObjectPtr<ULSSwordAnimInstance> PlayerGraph,EnemyGraph;
+    FVector PlayerStart=FVector::ZeroVector,EnemyStart=FVector::ZeroVector;
+    FVector Direction=FVector::ZeroVector,Normal=FVector::ZeroVector;
+    FVector LocalA=FVector::ZeroVector,LocalB=FVector::ZeroVector;
+    float PreviousWalkSpeed=0.f;
+    double BadSince=-1.;
+};
+
 namespace LSArmed
 {
 using namespace larpsouls::enemy;
@@ -75,6 +90,12 @@ static TAutoConsoleVariable<int32> Taper(TEXT("ls.TaperedSteel"),1,
     TEXT("1 uses the test sword diamond profile on steel contacts, 0 uses round blades."));
 static TAutoConsoleVariable<int32> Clashes(TEXT("ls.SteelClash"),1,
     TEXT("0 disables attack clashes, 1 enables, 2 adds a contact log. Guards are independent."));
+static TAutoConsoleVariable<int32> BindEnabled(TEXT("ls.BladeBind"),1,
+    TEXT("1 turns confirmed mutual attack clashes into timed blade binds; 0 restores instantaneous responses."));
+static TAutoConsoleVariable<float> BindSeconds(TEXT("ls.BindSeconds"),1.4f,
+    TEXT("Bind struggle duration in game seconds. 0.6-2.0."));
+static TAutoConsoleVariable<float> BindEnemyCPS(TEXT("ls.BindEnemyCPS"),5.f,
+    TEXT("Normal enemy mash cadence, 1-8.5 presses per game second; Warden +1.5."));
 static TAutoConsoleVariable<int32> GuardDelay(TEXT("ls.EnemyGuardMS"),55,
     TEXT("Reaction before raising guard in ms, plus 55 ms pose blend. Negative disables."));
 namespace blade = larpsouls::combat::blade;
@@ -604,6 +625,7 @@ void ULSArmedEnemies::Initialize(FSubsystemCollectionBase& Collection)
 void ULSArmedEnemies::Deinitialize()
 {
     if (TickHandle.IsValid()) FWorldDelegates::OnWorldPostActorTick.Remove(TickHandle);
+    FinishBladeBind(true);
     for (const auto& B:Bots)
         LSArmed::Release(*B,LSArmed::Alive(B->Pawn.Get(),TEXT("BP_CombatEnemy_C")));
     Bots.Reset();HitReactions.Reset();
@@ -629,7 +651,7 @@ void ULSArmedEnemies::AfterActors(UWorld* World,ELevelTick TickType,float DeltaS
         Bridge->SampleSlashAfterActors(World,TickType,DeltaSeconds);
     const auto Saved=ULSOptionsLibrary::LoadOptions();
     if(HitReactions)HitReactions->Update(World,World->GetTimeSeconds(),Saved.HitReactionMS);
-    if(!bEnabled)return;
+    if(!bEnabled){FinishBladeBind(true);return;}
     const auto* S=GetDefault<ULSWeaponVisualSettings>();
     const double Extra=larpsouls::combat::blade::reach_extension((S->BladeTipLocal-S->BladeBaseLocal).Size(),
         S->HandScale,Saved.SwordReachMultiplier,Saved.SwordHitboxRadiusCM,S->BladeSweepRadius);
@@ -679,10 +701,15 @@ void ULSArmedEnemies::AfterActors(UWorld* World,ELevelTick TickType,float DeltaS
             Bots.RemoveAtSwap(I);
             continue;
         }
+        // First contact frame still samples strictly earlier enemy body events.
+        // Once that swing is finished, the bound participant must not start another.
+        if(BladeBind&&BladeBind->Bot.Pin()==Bots[I]&&!B.Duel.running)
+        { B.AI->StopMovement();P->GetCharacterMovement()->StopMovementImmediately();continue; }
         // Recheck the target after each synchronous Blueprint damage callback.
         const bool Live=Eligible && LSArmed::Alive(Player,TEXT("BP_CombatCharacter_C"));
         LSArmed::Think(B,Live?Player:nullptr,Call,R,S,Now,DeltaSeconds,Damage,HitReactions.Get());
     }
+    AdvanceBladeBind(Eligible?Player:nullptr,Now);
 }
 
 void ULSArmedEnemies::FindSteel(ACharacter* Player,uint64 Swing,const FLSBladeArc& Arc,
@@ -873,7 +900,7 @@ void ULSArmedEnemies::FindSteel(ACharacter* Player,uint64 Swing,const FLSBladeAr
         Out.HandA=HandAt(Player,Arc);Out.HandB=HandAt(P,Other);
         Out.Normal=FVector(H.normal.x,H.normal.y,H.normal.z);Out.Point=Contact;
         Out.Hold=float(Pair.hold);
-        Out.QualityA=ScoreA.quality;Out.QualityB=ScoreB.quality;
+        Out.QualityA=ScoreA.quality;Out.QualityB=ScoreB.quality;Out.AlongA=H.alongA;Out.AlongB=H.alongB;
         Out.ZoneA=FMath::Clamp(int32(H.alongA*12.)+1,1,12);
         Out.ZoneB=FMath::Clamp(int32(H.alongB*12.)+1,1,12);
         Out.Tapered=UsedTaper;
@@ -900,7 +927,45 @@ bool ULSArmedEnemies::CommitSteel(ACharacter* Player,const FLSSteelImpact& Hit,d
         B.Reflex.cancel();
         B.Graph->SetDefenseVisualState(false,100.f);
     }
-    B.SteelUntil=GetWorld()->GetTimeSeconds()+Hit.Hold+.16;
+    const double Now=GetWorld()->GetTimeSeconds();
+    B.SteelUntil=Now+Hit.Hold+.16;
+    // Only a measured mutual attack collision may enter the match.
+    auto* Bridge=GetWorld()->GetSubsystem<ULSArenaBridge>();
+    auto* PG=Cast<ULSSwordAnimInstance>(Player->GetMesh()->GetAnimInstance());
+    auto* EG=B.Graph.Get();
+    auto* Move=Player->GetCharacterMovement();
+    const auto* Settings=GetDefault<ULSWeaponVisualSettings>();
+    if(Hit.Attacking&&LSArmed::BindEnabled.GetValueOnGameThread()!=0&&!BladeBind&&Bridge&&PG&&EG&&Move&&
+        Bridge->Sword&&Move->IsMovingOnGround()&&P->GetCharacterMovement()&&P->GetCharacterMovement()->IsMovingOnGround())
+    {
+        const float Seconds=FMath::Clamp(LSArmed::BindSeconds.GetValueOnGameThread(),.6f,2.f);
+        const float Rate=FMath::Clamp(LSArmed::BindEnemyCPS.GetValueOnGameThread(),1.f,8.5f)+(B.bBoss?1.5f:0.f);
+        const auto* PC=Cast<APlayerController>(Player->GetController());
+        auto Match=MakeShared<FLSBladeBindState>();
+        if(PC&&Match->Contest.start(Now,Seconds,Rate,B.Duel.serial,PC->IsInputKeyDown(EKeys::LeftMouseButton)))
+        {
+            PG->BeginSteelContact(Hit.HandA,Hit.Normal,Seconds+.12f,0.f,PlayerPhase,true);
+            EG->BeginSteelContact(Hit.HandB,-Hit.Normal,Seconds+.12f,0.f,Hit.EnemyPhase,true);
+            if(PG->IsSteelBindPoseActive()&&EG->IsSteelBindPoseActive())
+            {
+                Match->Bot=Bot;Match->Player=Player;Match->PlayerGraph=PG;Match->EnemyGraph=EG;
+                Match->PlayerStart=Player->GetActorLocation();Match->EnemyStart=P->GetActorLocation();
+                Match->Normal=Hit.Normal;
+                Match->Direction=(Match->EnemyStart-Match->PlayerStart).GetSafeNormal2D();
+                Match->LocalA=FMath::Lerp(Settings->BladeBaseLocal,Settings->BladeTipLocal,FMath::Clamp(Hit.AlongA,0.,1.));
+                Match->LocalB=FMath::Lerp(Settings->BladeBaseLocal,Settings->BladeTipLocal,FMath::Clamp(Hit.AlongB,0.,1.));
+                Match->PreviousWalkSpeed=Move->MaxWalkSpeed;
+                Move->StopMovementImmediately();Move->MaxWalkSpeed=0.f;
+                if(B.AI.IsValid())B.AI->StopMovement();
+                P->GetCharacterMovement()->StopMovementImmediately();
+                B.SteelUntil=Now+Seconds+.16;
+                BladeBind=Match;
+                Bridge->OnBladeBindStarted();
+                UE_LOG(LogLSArmed,Log,TEXT("BladeBind start %s seconds=%.2f cadence=%.2f playerPhase=%.3f enemyPhase=%.3f"),
+                    *P->GetName(),Seconds,Rate,PlayerPhase,Hit.EnemyPhase);
+            }
+        }
+    }
     auto Respond=[&](ACharacter* Owner,const FTransform& Hand,const FVector& Shift,double Phase)
     {
         auto* Mesh=Owner->GetMesh();
@@ -908,8 +973,8 @@ bool ULSArmedEnemies::CommitSteel(ACharacter* Player,const FLSSteelImpact& Hit,d
         if(auto* Anim=Cast<ULSSwordAnimInstance>(Mesh->GetAnimInstance()))
             Anim->BeginSteelContact(Hand,Shift.GetSafeNormal(),Hit.Hold,float(Shift.Size()),Phase);
     };
-    Respond(Player,Hit.HandA,Hit.ShiftA,PlayerPhase);
-    Respond(P,Hit.HandB,Hit.ShiftB,Hit.EnemyPhase);
+    if(!BladeBind||BladeBind->Bot.Pin()!=Bot)
+    {Respond(Player,Hit.HandA,Hit.ShiftA,PlayerPhase);Respond(P,Hit.HandB,Hit.ShiftB,Hit.EnemyPhase);}
     if(LSArmed::Clashes.GetValueOnGameThread()>=2)
     {
 #if ENABLE_DRAW_DEBUG
@@ -921,4 +986,103 @@ bool ULSArmedEnemies::CommitSteel(ACharacter* Player,const FLSSteelImpact& Hit,d
             int32(Hit.Tapered),Hit.ZoneA,Hit.ZoneB,Hit.QualityA,Hit.QualityB);
     }
     return true;
+}
+
+
+bool ULSArmedEnemies::IsBladeBindActive(const ACharacter* Player) const
+{
+    return BladeBind&&Player&&BladeBind->Player.Get()==Player;
+}
+bool ULSArmedEnemies::ConsumeBladeBindEdge(ACharacter* Player,bool bDown)
+{
+    if(!IsBladeBindActive(Player))return false;
+    BladeBind->Contest.edge(bDown,GetWorld()->GetTimeSeconds());
+    return true; // both edges are consumed; never also trigger a slash
+}
+bool ULSArmedEnemies::GetBladeBindStatus(const ACharacter* Player,int32& PlayerPresses,int32& EnemyPresses,float& Seconds) const
+{
+    if(!IsBladeBindActive(Player))return false;
+    PlayerPresses=BladeBind->Contest.player;EnemyPresses=BladeBind->Contest.enemy;
+    Seconds=float(BladeBind->Contest.remaining(GetWorld()->GetTimeSeconds()));
+    return true;
+}
+void ULSArmedEnemies::CancelBladeBind(const ACharacter* Player)
+{
+    if(IsBladeBindActive(Player))FinishBladeBind(true);
+}
+void ULSArmedEnemies::AdvanceBladeBind(ACharacter* Player,double Now)
+{
+    if(!BladeBind)return;
+    auto Match=BladeBind;const auto Bot=Match->Bot.Pin();auto* P=Bot?Bot->Pawn.Get():nullptr;
+    auto* PG=Match->PlayerGraph.Get();auto* EG=Match->EnemyGraph.Get();
+    auto* Bridge=GetWorld()->GetSubsystem<ULSArenaBridge>();
+    if(!Player||Match->Player.Get()!=Player||!LSArmed::Alive(P,TEXT("BP_CombatEnemy_C"))||!PG||!EG||!Bridge||!Bridge->Sword||
+        !Player->GetMesh()||!P->GetMesh()||!Bot->Sword.IsValid()||
+        Player->GetMesh()->GetAnimInstance()!=PG||P->GetMesh()->GetAnimInstance()!=EG||
+        !Player->GetCharacterMovement()||!P->GetCharacterMovement()||
+        !Player->GetCharacterMovement()->IsMovingOnGround()||!P->GetCharacterMovement()->IsMovingOnGround()||
+        Player->GetMesh()->IsAnySimulatingPhysics()||P->GetMesh()->IsAnySimulatingPhysics()||
+        !PG->IsSteelBindPoseActive()||!EG->IsSteelBindPoseActive()||
+        FVector::DistSquared(Player->GetActorLocation(),Match->PlayerStart)>225.||
+        FVector::DistSquared(P->GetActorLocation(),Match->EnemyStart)>225.)
+    {FinishBladeBind(true);return;}
+    Match->Contest.update(Now);
+    if(Match->Contest.result!=larpsouls::combat::bind::Result::Running)
+    {FinishBladeBind(false);return;}
+    const double Age=Now-Match->Contest.start_at;
+    const FVector Offset=Match->Direction*(3.*Match->Contest.pressure())+FVector::UpVector*(.45*FMath::Sin(Age*19.));
+    PG->SetSteelBindOffset(Offset);EG->SetSteelBindOffset(Offset);
+    // Neither weapon is teleported. Cancel a visibly separated or obstructed bind.
+    const auto* S=GetDefault<ULSWeaponVisualSettings>();
+    const FTransform GripA=Bridge->Sword->GetRelativeTransform()*Player->GetMesh()->GetSocketTransform(S->HandSocket,RTS_World);
+    const FTransform GripB=LSArmed::Grip(*Bot,S);
+    const FVector A=GripA.TransformPosition(Match->LocalA),B=GripB.TransformPosition(Match->LocalB);
+    const bool Clear=LSArmed::Clear(GetWorld(),P,Player,Player->GetActorLocation(),A)&&
+        LSArmed::Clear(GetWorld(),P,Player,P->GetActorLocation(),B);
+    if(Age>.12&&(!Clear||FVector::DistSquared(A,B)>144.))
+    {
+        if(Match->BadSince<0.)Match->BadSince=Now;
+        else if(Now-Match->BadSince>.12)
+        {UE_LOG(LogLSArmed,Warning,TEXT("BladeBind separated (%.2fcm or obstruction); cancelling"),FVector::Dist(A,B));FinishBladeBind(true);}
+    }
+    else Match->BadSince=-1.;
+}
+void ULSArmedEnemies::FinishBladeBind(bool bCancelled)
+{
+    if(!BladeBind)return;
+    auto Match=MoveTemp(BladeBind);
+    if(bCancelled)Match->Contest.cancel();
+    using Result=larpsouls::combat::bind::Result;
+    const bool PlayerWon=!bCancelled&&Match->Contest.result==Result::Player;
+    const bool PlayerLost=!bCancelled&&Match->Contest.result==Result::Enemy;
+    const double Now=GetWorld()?GetWorld()->GetTimeSeconds():0.;
+    auto* Player=Match->Player.Get();
+    if(Player&&Player->GetCharacterMovement()&&FMath::IsNearlyZero(Player->GetCharacterMovement()->MaxWalkSpeed))
+        Player->GetCharacterMovement()->MaxWalkSpeed=Match->PreviousWalkSpeed;
+    if(auto* PG=Match->PlayerGraph.Get())
+    {
+        if(bCancelled)PG->CancelSteelContact();
+        else PG->EndSteelBind(Match->Normal,PlayerLost?8.f:3.f);
+    }
+    if(auto* EG=Match->EnemyGraph.Get())
+    {
+        if(bCancelled)EG->CancelSteelContact();
+        else EG->EndSteelBind(-Match->Normal,PlayerWon?8.f:3.f);
+    }
+    if(const auto Bot=Match->Bot.Pin())
+    {
+        Bot->SteelUntil=Now+(PlayerWon?.75:.16);
+        if(PlayerWon)
+        {
+            Bot->Duel.ready_at=FMath::Max(Bot->Duel.ready_at,Now+.75);
+            Bot->Duel.stunned=true;
+            if(HitReactions&&LSArmed::Alive(Bot->Pawn.Get(),TEXT("BP_CombatEnemy_C")))
+                HitReactions->BeginParry(Bot->Pawn.Get(),Now,600);
+        }
+    }
+    if(GetWorld())if(auto* Bridge=GetWorld()->GetSubsystem<ULSArenaBridge>())
+        Bridge->OnBladeBindEnded(Match->Contest.player,Match->Contest.enemy,PlayerLost,bCancelled);
+    UE_LOG(LogLSArmed,Log,TEXT("BladeBind end result=%s player=%d enemy=%d"),
+        bCancelled?TEXT("cancelled"):PlayerWon?TEXT("player"):PlayerLost?TEXT("enemy"):TEXT("draw"),
+        Match->Contest.player,Match->Contest.enemy);
 }

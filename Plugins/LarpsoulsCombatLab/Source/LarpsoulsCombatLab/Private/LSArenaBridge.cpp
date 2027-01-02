@@ -291,7 +291,10 @@ struct FLSArenaRuntime
     TSharedPtr<FLSChargedSlashLedger> SkillLedger;
     bool bProjectileLaunched=false;
     FTransform PreviousBlade,PreviousPawn;
-    double SteelUntil=0.;
+    double SteelUntil=0.,BindRecoveryUntil=0.;
+    TWeakObjectPtr<USkeletalMeshComponent> BindMesh;
+    EVisibilityBasedAnimTickOption BindOldTick=EVisibilityBasedAnimTickOption::AlwaysTickPoseAndRefreshBones;
+    bool bBindOldRate=false;
     uint64 SlashId=0;
     double PreviousNormalized=0.;
     bool bPreviousBladeValid=false;
@@ -387,6 +390,8 @@ bool ULSArenaBridge::AliveAndControlled() const
 bool ULSArenaBridge::CanMobility() const
 {
     auto* C=Pawn.Get();
+    auto* W=GetWorld();auto* Armed=W?W->GetSubsystem<ULSArmedEnemies>():nullptr;
+    if(State&&W&&((Armed&&Armed->IsBladeBindActive(C))||W->GetTimeSeconds()<State->BindRecoveryUntil))return false;
     return AliveAndControlled()&&!Bool(C,TEXT("isattacking"))&&!Bool(C,TEXT("ischargingattack"))&&
        (!C->GetCurrentMontage()||(State&&C->GetCurrentMontage()==State->GuardMontage.Get()))&&Technique&&Technique->GetPhase()==ELSCombatPhase::Ready;
 }
@@ -402,8 +407,8 @@ FVector2D ULSArenaBridge::MovementAxes() const
     const FRotator R(0,PC->GetControlRotation().Yaw,0);
     return {FVector::DotProduct(V,R.RotateVector(FVector::RightVector)),FVector::DotProduct(V,R.Vector())};
 }
-void ULSArenaBridge::MouseLeftDown(){if(State)State->Mouse.Add({ELSChargeButton::Left,true});}
-void ULSArenaBridge::MouseLeftUp(){if(State)State->Mouse.Add({ELSChargeButton::Left,false});}
+void ULSArenaBridge::MouseLeftDown(){if(auto* Armed=GetWorld()->GetSubsystem<ULSArmedEnemies>();Armed&&Armed->ConsumeBladeBindEdge(Pawn.Get(),true))return;if(State)State->Mouse.Add({ELSChargeButton::Left,true});}
+void ULSArenaBridge::MouseLeftUp(){if(auto* Armed=GetWorld()->GetSubsystem<ULSArmedEnemies>();Armed&&Armed->ConsumeBladeBindEdge(Pawn.Get(),false))return;if(State)State->Mouse.Add({ELSChargeButton::Left,false});}
 void ULSArenaBridge::MouseRightDown(){if(State)State->Mouse.Add({ELSChargeButton::Right,true});}
 void ULSArenaBridge::MouseRightUp(){if(State)State->Mouse.Add({ELSChargeButton::Right,false});}
 void ULSArenaBridge::SkillKeyDown(){if(State&&State->ChargeMode==ELSChargeInputMode::DedicatedKey)State->Mouse.Add({ELSChargeButton::SkillKey,true});}
@@ -466,6 +471,8 @@ float ULSArenaBridge::ResolveIncomingSword(AActor* Attacker,AActor* Defender,con
 {
     if(!State||!Technique||Defender!=Pawn.Get()||!Living(Attacker)||Attacker==Defender||
         Attacker->GetWorld()!=GetWorld()||ContactPoint.ContainsNaN())return 1.f;
+    // An earlier or third-party hit never becomes invulnerability during a bind.
+    if(auto* Armed=GetWorld()->GetSubsystem<ULSArmedEnemies>())Armed->CancelBladeBind(Pawn.Get());
     ULSHealthRegeneration::NoteCombat(Defender);
     if(!CanMobility()||Technique->IsEvadeBusy()||State->AttackMontage.IsValid()||State->bCharging)
     {
@@ -587,11 +594,38 @@ void ULSArenaBridge::UpdateLock(float DeltaTime)
         PC->SetControlRotation(FMath::RInterpTo(PC->GetControlRotation(),Desired,DeltaTime,12.f));
     }
 }
+void ULSArenaBridge::OnBladeBindStarted()
+{
+    if(!State)return;
+    State->Mouse.Reset();State->bChargeRearm=true;State->bChargeCancelPending=false;
+    State->bCharging=false;State->Sprint.reset_after_input_flush();StopChargeSFX();
+    if(Technique)Technique->ResetChargeInputAfterFlush();
+    Hint(TEXT("BLADE BIND | Mash left click"),FColor::Yellow);
+}
+void ULSArenaBridge::OnBladeBindEnded(int32 PlayerPresses,int32 EnemyPresses,bool bPlayerLost,bool bCancelled)
+{
+    if(!State)return;
+    if(auto* Mesh=State->BindMesh.Get())
+    {
+        if(Mesh->VisibilityBasedAnimTickOption==EVisibilityBasedAnimTickOption::AlwaysTickPoseAndRefreshBones)
+            Mesh->VisibilityBasedAnimTickOption=State->BindOldTick;
+        if(!Mesh->bEnableUpdateRateOptimizations)Mesh->bEnableUpdateRateOptimizations=State->bBindOldRate;
+    }
+    State->BindMesh.Reset();
+    State->Mouse.Reset();State->bChargeRearm=true;State->bChargeCancelPending=false;
+    if(Technique)Technique->ResetChargeInputAfterFlush();
+    State->BindRecoveryUntil=GetWorld()->GetTimeSeconds()+(bCancelled?0.:bPlayerLost?.65:.16);
+    State->SteelUntil=GetWorld()->GetTimeSeconds()+.16;
+    if(!bCancelled)Hint(FString::Printf(TEXT("BLADE BIND %s | %d - %d"),
+        PlayerPresses>EnemyPresses?TEXT("WON"):PlayerPresses<EnemyPresses?TEXT("LOST"):TEXT("DRAW"),
+        PlayerPresses,EnemyPresses),PlayerPresses>EnemyPresses?FColor::Cyan:FColor::Yellow);
+}
 void ULSArenaBridge::ClearInputs()
 {
     if(!State)return;
+    if(auto* Armed=GetWorld()->GetSubsystem<ULSArmedEnemies>())Armed->CancelBladeBind(Pawn.Get());
     EndDefense();State->LastPerfect=-100.;
-    State->SteelUntil=0.;
+    State->SteelUntil=0.;State->BindRecoveryUntil=0.;
     if(Pawn.IsValid()&&Pawn->GetMesh())
         if(auto* Graph=Cast<ULSSwordAnimInstance>(Pawn->GetMesh()->GetAnimInstance()))
             Graph->CancelSteelContact();
@@ -623,6 +657,20 @@ void ULSArenaBridge::Tick(float DeltaTime)
     }
     const bool Resumed=State->bInputsBlocked;
     State->bInputsBlocked=false;
+    if(auto* Armed=W->GetSubsystem<ULSArmedEnemies>();Armed&&Armed->IsBladeBindActive(C))
+    {
+        State->Mouse.Reset();State->bChargeRearm=true;
+        if(auto* Mesh=C->GetMesh();Mesh&&!State->BindMesh.IsValid())
+        {
+            State->BindMesh=Mesh;State->BindOldTick=Mesh->VisibilityBasedAnimTickOption;
+            State->bBindOldRate=Mesh->bEnableUpdateRateOptimizations;
+            Mesh->VisibilityBasedAnimTickOption=EVisibilityBasedAnimTickOption::AlwaysTickPoseAndRefreshBones;
+            Mesh->bEnableUpdateRateOptimizations=false;
+        }
+        C->ConsumeMovementInputVector();C->GetCharacterMovement()->StopMovementImmediately();
+        UpdateSword(DeltaTime);
+        return;
+    }
     if(Technique)
     {
         // Apply saved controls only back in game. Rebuild boolean mappings
@@ -820,7 +868,8 @@ void ULSArenaBridge::UpdateSword(float DeltaTime)
 {
     (void)DeltaTime;
     auto* C=Pawn.Get();if(!State||!IsValid(Sword)||!C||!C->GetMesh())return;
-    if(ViewSword)ViewSword->SetCombatMotionActive(GetWorld()->GetTimeSeconds()<State->SteelUntil||State->bCharging||State->AttackMontage.IsValid()||State->Defense.held());
+    auto* Armed=GetWorld()->GetSubsystem<ULSArmedEnemies>();
+    if(ViewSword)ViewSword->SetCombatMotionActive((Armed&&Armed->IsBladeBindActive(C))||GetWorld()->GetTimeSeconds()<State->SteelUntil||State->bCharging||State->AttackMontage.IsValid()||State->Defense.held());
     const auto* S=GetDefault<ULSWeaponVisualSettings>();
     const FName Socket=S->HandSocket;
     if(!C->GetMesh()->DoesSocketExist(Socket)){Sword->SetVisibility(false);return;}

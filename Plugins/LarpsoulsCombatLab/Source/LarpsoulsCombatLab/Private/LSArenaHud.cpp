@@ -1,5 +1,6 @@
 #include "LSArenaHud.h"
 #include "LSHudMath.h"
+#include "LSArmedEnemies.h"
 #include "LarpsoulsOptions.h"
 #include "LarpsoulsTechniqueComponent.h"
 #include "Blueprint/WidgetBlueprintLibrary.h"
@@ -353,6 +354,27 @@ int32 ULSArenaHud::NativePaint(const FPaintArgs& Args, const FGeometry& Geometry
             }
         }
     }
+    // Blade-bind contest HUD, separate from the debug log and parry pulse.
+    if(auto* Armed=GetWorld()->GetSubsystem<ULSArmedEnemies>())
+    {
+        int32 PCount=0,ECount=0;float Seconds=0.f;
+        if(Armed->GetBladeBindStatus(Cast<ACharacter>(PC->GetPawn()),PCount,ECount,Seconds))
+        {
+            const float W=FMath::Min(340.f*Unit,float(Size.X)*.60f),H=12.f*Unit;
+            const float X=float(Size.X)*.5f-W*.5f,Y=float(Size.Y)*.69f;
+            const float Fill=FMath::Clamp(.5f+(PCount-ECount)*.10f,.0f,1.f);
+            Rect(24,X-5.f*Unit,Y-32.f*Unit,W+10.f*Unit,76.f*Unit,FLinearColor(.01f,.015f,.02f,.90f));
+            Rect(25,X,Y,W,H,FLinearColor(.50f,.12f,.08f,1.f));
+            Rect(26,X,Y,W*Fill,H,FLinearColor(.16f,.81f,1.f,1.f));
+            Rect(27,X+W*.5f-1.f*Unit,Y-3.f*Unit,2.f*Unit,H+6.f*Unit,FLinearColor(1.f,1.f,1.f,.9f));
+            const FSlateFontInfo Font=FCoreStyle::GetDefaultFontStyle("Bold",FMath::Max(12,FMath::RoundToInt(20*Unit)));
+            const auto Label=FString::Printf(TEXT("BLADE LOCK  |  MASH LMB   %.1fs"),Seconds);
+            FSlateDrawElement::MakeText(List,Base+28,Geometry.ToPaintGeometry(FVector2f(W,30.f*Unit),
+                FSlateLayoutTransform(FVector2f(X,Y-26.f*Unit))),Label,Font,ESlateDrawEffect::None,FLinearColor(.95f,.94f,.80f,1.f));
+            FSlateDrawElement::MakeText(List,Base+28,Geometry.ToPaintGeometry(FVector2f(W,28.f*Unit),
+                FSlateLayoutTransform(FVector2f(X,Y+H+4.f*Unit))),FString::Printf(TEXT("YOU %d   /   ENEMY %d"),PCount,ECount),Font,ESlateDrawEffect::None,FLinearColor(1.f,1.f,1.f,1.f));
+        }
+    }
     // Single decaying accent, never periodic or strobing. A crystalline ring,
     // four rays and brief confirmation text let success feel distinct.
     const double Age=GetWorld()->GetTimeSeconds()-ParryAt;
@@ -426,5 +448,5 @@ int32 ULSArenaHud::NativePaint(const FPaintArgs& Args, const FGeometry& Geometry
             DrawLog(Line.Text,Line.Color,2+I);
         }
     }
-    return Base+21;
+    return Base+28;
 }

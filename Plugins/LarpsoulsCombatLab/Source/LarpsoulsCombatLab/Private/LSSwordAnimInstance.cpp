@@ -475,7 +475,7 @@ UAnimSequence* ULSSwordAnimInstance::AttackClip(bool bSkill,bool bAlternate) con
 FVector ULSSwordAnimInstance::SteelTarget() const
 {
     const double W=45.*SteelAge;
-    return SteelWorld.GetLocation()+SteelOut*SteelTravel*(1.-(1.+W)*FMath::Exp(-W));
+    return SteelWorld.GetLocation()+SteelBindOffset+SteelOut*SteelTravel*(1.-(1.+W)*FMath::Exp(-W));
 }
 
 void ULSSwordAnimInstance::DrawSteelError() const
@@ -501,7 +501,7 @@ void ULSSwordAnimInstance::SetSteelSource(UAnimSequence* Clip)
     SteelSource=Clip;
 }
 
-void ULSSwordAnimInstance::BeginSteelContact(const FTransform& HandWorld,const FVector& OutwardWorld,float HoldSeconds,float RetreatCM,double Phase)
+void ULSSwordAnimInstance::BeginSteelContact(const FTransform& HandWorld,const FVector& OutwardWorld,float HoldSeconds,float RetreatCM,double Phase,bool bBind)
 {
     check(IsInGameThread());
     CancelSteelContact();
@@ -537,8 +537,23 @@ void ULSSwordAnimInstance::BeginSteelContact(const FTransform& HandWorld,const F
     SteelWorld=HandWorld;
     SteelOut=OutwardWorld.GetSafeNormal();
     SteelTravel=FMath::Clamp(RetreatCM,0.f,12.f);
-    SteelHold=FMath::Clamp(HoldSeconds,0.f,.25f);
+    SteelHold=FMath::Clamp(HoldSeconds,0.f,bBind?2.2f:.25f);
+    bSteelBind=bBind;
     SteelAge=0.f;
+}
+void ULSSwordAnimInstance::SetSteelBindOffset(const FVector& Offset)
+{
+    if(bSteelBind&&!Offset.ContainsNaN())SteelBindOffset=Offset.GetClampedToMaxSize(5.);
+}
+void ULSSwordAnimInstance::EndSteelBind(const FVector& OutwardWorld,float RetreatCM)
+{
+    if(!bSteelBind)return;
+    SteelWorld.SetLocation(SteelTarget());
+    SteelBindOffset=FVector::ZeroVector;
+    bSteelBind=false;
+    SteelOut=OutwardWorld.GetSafeNormal();
+    SteelTravel=FMath::Clamp(RetreatCM,0.f,12.f);
+    SteelHold=0.f;SteelAge=0.f;
 }
 void ULSSwordAnimInstance::SetCombatVisualState(bool S,bool C,bool A){bSprintVisual=S;bChargeVisual=C;bAttackVisual=A;}
 void ULSSwordAnimInstance::SetDefenseVisualState(bool bHeld,float Age){bDefenseVisual=bHeld;DefenseSuccessAge=Age;}

@@ -25,10 +25,13 @@ public:
     const UAnimSequence* SteelClip() const { return SteelSource.Get(); }
     void SetSteelSource(UAnimSequence* Clip);
     // HandWorld is the right hand bone at the instant of steel contact.
-    void BeginSteelContact(const FTransform& HandWorld,const FVector& OutwardWorld,float HoldSeconds,float RetreatCM,double Phase);
+    void BeginSteelContact(const FTransform& HandWorld,const FVector& OutwardWorld,float HoldSeconds,float RetreatCM,double Phase,bool bBind=false);
+    bool IsSteelBindPoseActive() const { return bSteelBind&&SteelAge<SteelHold; }
+    void SetSteelBindOffset(const FVector& Offset);
+    void EndSteelBind(const FVector& OutwardWorld,float RetreatCM);
     void DrawSteelError() const;
     FVector SteelTarget() const;
-    void CancelSteelContact(){SteelAge=1.f;}
+    void CancelSteelContact(){SteelAge=100.f;SteelHold=0.f;bSteelBind=false;SteelBindOffset=FVector::ZeroVector;}
     virtual void NativeInitializeAnimation() override;
 protected:
     virtual FAnimInstanceProxy* CreateAnimInstanceProxy() override;
@@ -43,7 +46,8 @@ private:
     float DefenseSuccessAge=100.f;
     bool bSprintVisual=false,bChargeVisual=false,bAttackVisual=false;
     FTransform SteelWorld=FTransform::Identity,SteelGrip=FTransform::Identity;
-    FVector SteelOut=FVector::ZeroVector;
+    FVector SteelOut=FVector::ZeroVector,SteelBindOffset=FVector::ZeroVector;
+    bool bSteelBind=false;
     UPROPERTY(Transient) TObjectPtr<UAnimSequence> SteelSource;
     double SteelPhase=-1.,SteelPitch=0.;
     float SteelAge=1.f,SteelHold=0.f,SteelTravel=0.f;

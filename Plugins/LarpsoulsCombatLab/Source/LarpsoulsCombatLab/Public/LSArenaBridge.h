@@ -50,6 +50,8 @@ private:
     void JumpDown(); void JumpUp();
     void EvadeDown(); void EvadeUp(); void SprintDown(); void SprintUp(); void LockDown();
     void ClearInputs();
+    void OnBladeBindStarted();
+    void OnBladeBindEnded(int32 PlayerPresses,int32 EnemyPresses,bool bPlayerLost,bool bCancelled);
     void UpdateSprint(float DeltaTime);
     void UpdateLock(float DeltaTime);
     void SetupSword();

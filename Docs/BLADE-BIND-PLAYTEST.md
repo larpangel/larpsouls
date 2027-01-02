@@ -1,0 +1,10 @@
+# Blade bind (separate game experiment)
+Built on f8754a7: one-second slashes, steel-only windup lead, forecast diagnostics, world slow motion. The prior live 1-second build registered one actual mutual rebound and two guard interceptions, plus two unconfirmed forecasts; contact tracing still needs coverage.
+
+- Every eligible confirmed mutual attack collision now attempts a 1.4 game-second bind. Real measured poses are required; guard interception and standard parry retain their previous rules.
+- Both existing authored contact poses are held; the shared grip offset follows the press difference with slight movement instead of retreating immediately. The existing arm IK remains authoritative. Separation or obstruction, airborne/dead actor, input flush, another incoming strike, or invalid pose cancels the bind; no teleport or automatic damage. Opponents remain attackable; no invulnerability.
+- Physical LMB press/release edges are consumed during the bind. Holding the button or repeated press callbacks do not count. Accepted presses are at least 85 ms apart; the AI has a seeded timing offset and fixed 5 presses/game second (Warden 6.5). At the end the higher count wins, tie draws. Winner gets a short opening; no automatic damage. Player loss briefly blocks actions; ordinary enemy hit is not a perfect parry.
+- `ls.BladeBind 0` restores prior immediate mutual clash behavior. `ls.BindSeconds 1.4`, `ls.BindEnemyCPS 5` are adjustable console tuning. Slow motion scales both competitors' clock equally.
+- Portable test: compile `CombatLab/tests/blade_bind_test.cpp` C++17. UE native compile and visual playtest remain necessary; player is away, so don't run on laptop.
+
+Cloud verification: GCC C++17 strict warnings passed 136,500 contest cases and 17,920 cross-FPS/time-scale comparisons (15–240 FPS, 0.25–1x game time), including held input, duplicate presses, invalid timestamps, cancellation, winner/tie, and deterministic AI cadence. This does not validate UE bone reach, collision ordering, UI or runtime module compilation. No laptop launch or edits.
