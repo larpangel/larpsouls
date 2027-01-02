@@ -258,10 +258,10 @@ protected:
         if(GuardSearchRevision!=A->GuardCandidateRevision)
         {
             GuardSearchRevision=A->GuardCandidateRevision;GuardSearch=A->GuardCandidates;GuardSearchAttachment=A->GuardCandidateAttachment;
-            bGuardChoiceMade=false;GuardChoiceBlend=0.f;
+            bGuardChoiceMade=false;GuardChoiceBlend=0.f;bHighGuardReported=false;
         }
         GuardSearchBase=Settings->BladeBaseLocal;GuardSearchTip=Settings->BladeTipLocal;
-        if(bGuardChoiceMade)GuardChoiceBlend=FMath::FInterpConstantTo(GuardChoiceBlend,1.f,Dt,24.f);
+        if(bGuardChoiceMade)GuardChoiceBlend=FMath::FInterpConstantTo(GuardChoiceBlend,1.f,Dt,(!GuardSearch.IsEmpty()&&GuardSearch[0].bHighDiagonal)?40.f:24.f);
         A->ClashBiasAge+=FMath::Max(0.f,Dt);
         ClashBiasOffset=A->ClashBiasLocal*larpsouls::combat::adaptive_guard::micro_envelope(A->ClashBiasAge,A->ClashBiasETA);
         if(A->SteelAge<A->SteelHold+SteelRelease)
@@ -439,7 +439,8 @@ protected:
             ContactWeight<=KINDA_SMALL_NUMBER&&ReactionWeight<=KINDA_SMALL_NUMBER)
         {
             // Score achieved virtual rig poses, not the requested wrist goals.
-            if(!bGuardChoiceMade&&!GuardSearch.IsEmpty()&&GuardWeight>.38f&&GuardAssistWeight>.25f)
+            const bool HighChoice=!GuardSearch.IsEmpty()&&GuardSearch[0].bHighDiagonal;
+            if(!bGuardChoiceMade&&!GuardSearch.IsEmpty()&&GuardWeight>(HighChoice?.12f:.38f)&&GuardAssistWeight>(HighChoice?.08f:.25f))
             {
                 namespace c=larpsouls::contact;
                 const auto V=[](const FVector& P){return c::V{P.X,P.Y,P.Z};};
@@ -480,7 +481,14 @@ protected:
             if(SteelArm(Corrected.Pose,0,GoalPose,Reached,ResponsiveGuard,bGuardChoiceMade&&!GuardSearch.IsEmpty()&&GuardSearch[0].bWide))
             {
                 FAnimationPoseData Live(Output),Goal(Corrected);
-                FAnimationRuntime::BlendTwoPosesTogetherInPlace(Live,Goal,1.f-FMath::Clamp(GuardAssistWeight*GuardWeight*(GuardSearch.IsEmpty()?1.f:bGuardChoiceMade?GuardChoiceBlend:0.f),0.f,1.f));
+                const float Weight=float(larpsouls::combat::adaptive_guard::guard_visual_weight(GuardAssistWeight,GuardWeight,
+                    GuardSearch.IsEmpty()?1.f:bGuardChoiceMade?GuardChoiceBlend:0.f,HighChoice));
+                FAnimationRuntime::BlendTwoPosesTogetherInPlace(Live,Goal,1.f-Weight);
+                if(HighChoice&&!bHighGuardReported&&Weight>.75f)
+                {
+                    bHighGuardReported=true;
+                    UE_LOG(LogTemp,Log,TEXT("LSGuardPose: high diagonal overlay applied weight=%.3f"),Weight);
+                }
             }
         }
         if(ContactWeight>0.&&ContactClip&&ReactionWeight<=KINDA_SMALL_NUMBER)
@@ -517,6 +525,7 @@ private:
     FTransform ContactGoal=FTransform::Identity,ContactGrip=FTransform::Identity,GuardAssistGoal=FTransform::Identity;
     float GuardAssistWeight=0.f,GuardChoiceBlend=0.f;
     uint32 GuardSearchRevision=0;
+    bool bHighGuardReported=false;
     bool bGuardChoiceMade=false;
     TArray<FLSGuardPoseCandidate> GuardSearch;
     FTransform GuardChoice=FTransform::Identity,GuardSearchAttachment=FTransform::Identity;

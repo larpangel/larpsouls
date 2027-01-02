@@ -230,5 +230,24 @@ int main(){
         ++swingGates;
     }
     std::printf("actual incoming swing phase gates=%d\n",swingGates);
+    int guardPreference=0;
+    for(int i=0;i<100000;++i){
+        const double left=120.*q(rng)-60.,right=120.*q(rng)-40.;
+        // Known animations remain deterministic; a missing forecast never
+        // delays A or changes the B pose.
+        assert(a::prefer_high_guard(true,false,left,right));
+        assert(!a::prefer_high_guard(false,true,left,right));
+        assert(a::prefer_high_guard(false,false,left,right)==(left<-16.&&right>24.));
+        assert(a::begin_guard_plan(false,true,0.,1.));
+        assert(!a::begin_guard_plan(true,true,2.,1.));
+        assert(!a::begin_guard_plan(false,false,0.,1.));
+        const double assist=q(rng),raise=q(rng),choice=q(rng);
+        const double normal=a::guard_visual_weight(assist,raise,choice,false);
+        const double high=a::guard_visual_weight(assist,raise,choice,true);
+        assert(high>=normal-1e-12&&high<=1.&&normal>=0.);
+        assert(a::guard_visual_weight(assist,raise,0.,true)==0.);
+        ++guardPreference;
+    }
+    std::printf("virtual high-guard preference and bounded blending checks=%d\n",guardPreference);
     std::printf("adaptive outcomes=%d selection=%d bounded offsets=%d timing=%d virtual gap checks=%d and 6 fixed state checks\n",outcomes,selection,offsets,timing,geometry);
 }

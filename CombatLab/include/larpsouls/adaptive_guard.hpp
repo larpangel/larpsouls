@@ -26,6 +26,22 @@ inline double micro_envelope(double age,double eta){
     const auto smooth=[](double x){x=std::clamp(x,0.,1.);return x*x*(3.-2.*x);};
     return smooth(age/std::min(.09,eta*.75))*(1.-smooth((age-eta-.035)/.12));
 }
+// Select a virtual guard animation for the committed clip. A known A is
+// always high; B is unchanged; an unclassified clip may use the high
+// silhouette only with a clear measured/forecast left-to-right visual path.
+inline bool prefer_high_guard(bool clipA,bool clipB,double leftStart,double travelRight){
+    if(clipA)return true;
+    if(clipB)return false;
+    return std::isfinite(leftStart)&&std::isfinite(travelRight)&&leftStart<-16.&&travelRight>24.;
+}
+inline bool begin_guard_plan(bool samePlan,bool high,double now,double next){
+    return !samePlan&&(high||(std::isfinite(now)&&std::isfinite(next)&&now>=next));
+}
+inline double guard_visual_weight(double assist,double raise,double choice,bool high){
+    if(!std::isfinite(assist)||!std::isfinite(raise)||!std::isfinite(choice))return 0.;
+    assist=std::clamp(assist,0.,1.);raise=std::clamp(raise,0.,1.);choice=std::clamp(choice,0.,1.);
+    return (high?std::min(assist,raise):assist*raise)*choice;
+}
 inline bool latch_same(std::uint64_t target,std::uint64_t serial,std::uint64_t savedTarget,std::uint64_t savedSerial){
     return target!=0&&target==savedTarget&&serial==savedSerial;
 }

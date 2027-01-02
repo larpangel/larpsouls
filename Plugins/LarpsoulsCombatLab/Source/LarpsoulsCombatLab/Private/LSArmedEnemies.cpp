@@ -415,11 +415,11 @@ bool BuildGuardSearch(ACharacter* Defender,ULSSwordAnimInstance* Graph,const FTr
             const FRotator Facing(0.,Defender->GetControlRotation().Yaw,0.);
             const FVector Forward=Facing.Vector(),Right=FRotationMatrix(Facing).GetUnitAxis(EAxis::Y),Up=FVector::UpVector;
             const FVector Shoulder=Mesh->GetSocketLocation(TEXT("upperarm_r"));
-            for(double Height:{14.,30.})for(double Ahead:{20.,34.})for(double Down:{.65,1.05})
+            for(double Height:{14.,30.})for(double Ahead:{20.,34.})for(double Lateral:{-14.,8.})for(double Down:{.65,1.05})
             {
                 const FVector Style=(-Right*.85-Up*Down+Forward*.16).GetSafeNormal();
                 const FQuat Turn=FQuat::FindBetweenNormals(Dir,Style).GetNormalized();
-                const FVector Wrist=Shoulder+Up*Height+Forward*Ahead+Right*8.;
+                const FVector Wrist=Shoulder+Up*Height+Forward*Ahead+Right*Lateral;
                 const FTransform Goal((Turn*Hand.GetRotation()).GetNormalized(),Wrist,Hand.GetScale3D());
                 if(Goal.ContainsNaN())continue;
                 const auto CG=Attachment*Goal;
@@ -1487,6 +1487,12 @@ void ULSArmedEnemies::PreparePlayerGuard(ACharacter* Player,float DeltaSeconds)
     const auto UE=[](c::V P){return FVector(P.x,P.y,P.z);};
     const bool Latch=GLSGuardPlanLatch.GetValueOnGameThread()!=0;
     const bool SamePlan=Latch&&GuardPlanEnemy.Get()==Enemy&&GuardPlanSerial==B.Duel.serial;
+    const auto* IncomingClip=B.Graph->SteelClip();
+    const bool IsA=IncomingClip&&(IncomingClip->GetFName()==TEXT("GS_Attack_A_Fast")||
+        (B.Graph->IsAuthored()&&IncomingClip==B.Graph->AttackClip(false,false)));
+    const bool IsB=IncomingClip&&(IncomingClip->GetFName()==TEXT("GS_Attack_B_Fast")||
+        (B.Graph->HasAlternateAttack()&&IncomingClip==B.Graph->AttackClip(false,true)));
+    const bool KnownHigh=ag::prefer_high_guard(IsA,IsB,0.,0.);
     if(SamePlan)
     {
         // Reapply the same component-space target while the source action is live.
@@ -1495,7 +1501,7 @@ void ULSArmedEnemies::PreparePlayerGuard(ACharacter* Player,float DeltaSeconds)
             Graph->SetAdaptiveGuardTarget(Target,DeltaSeconds);
         else Graph->ClearAdaptiveGuardTarget();
     }
-    else if(!Latch||Now>=NextGuardPlanAt)
+    else if(!Latch||ag::begin_guard_plan(SamePlan,KnownHigh&&(!GuardPlanEnemy.IsValid()||GuardPlanEnemy.Get()==Enemy),Now,NextGuardPlanAt))
     {
     NextGuardPlanAt=Now+.075;
     GuardPlanEnemy.Reset();GuardPlanSerial=0;
@@ -1513,8 +1519,15 @@ void ULSArmedEnemies::PreparePlayerGuard(ACharacter* Player,float DeltaSeconds)
     const double Horizon=GuardClock.horizon(Phase,B.ActiveDuration,B.Duel.close,Tuning.horizon);
     const double ForecastEnd=GuardClock.advance(Phase,Horizon,B.ActiveDuration);
     const double ForecastOpen=FMath::Max(Phase,B.Duel.open-.025);
-    const bool Forecast=Horizon>.01&&Future.Forecast(B.Graph->SteelClip(),B.Sword->GetRelativeTransform(),
+    const bool Forecast=Horizon>.01&&Future.Forecast(IncomingClip,B.Sword->GetRelativeTransform(),
         Phase,ForecastEnd,Enemy->GetVelocity()*Horizon,GuardClock);
+    // For other authored clips, only a clearly left-originating avatar
+    // animation earns the high silhouette; the known B remains unchanged.
+    const FVector Right=FRotationMatrix(FRotator(0.,Player->GetControlRotation().Yaw,0.)).GetUnitAxis(EAxis::Y);
+    const FVector InitialTip=EnemyCurrent.TransformPosition(S->BladeTipLocal);
+    const FVector FutureTip=Forecast?Future.At(1.).TransformPosition(S->BladeTipLocal)-Enemy->GetVelocity()*Horizon:InitialTip;
+    const bool High=ag::prefer_high_guard(IsA,IsB,FVector::DotProduct(InitialTip-Enemy->GetActorLocation(),Right),
+        FVector::DotProduct(FutureTip-InitialTip,Right));
     double BestGap=1.e20;c::Pair Pair;FVector EnemyAxis=FVector::ZeroVector;
     const int32 Count=Forecast?8:1;
     for(int32 I=0;I<=Count;++I)
@@ -1527,7 +1540,16 @@ void ULSArmedEnemies::PreparePlayerGuard(ACharacter* Player,float DeltaSeconds)
         const double D=(P.a-P.b).length();
         if(D<BestGap){BestGap=D;Pair=P;EnemyAxis=(Z-A).GetSafeNormal();}
     }
-    if((BestGap<=Tuning.gap||(B.Graph->SteelClip()&&B.Graph->SteelClip()->GetFName()==TEXT("GS_Attack_A_Fast")))&&!EnemyAxis.IsNearlyZero())
+
+    // Do not wait for the forecast to enter the active interval before
+    // raising the known high guard. This is presentation only.
+    if(High&&EnemyAxis.IsNearlyZero())
+    {
+        const FVector EBase=EnemyCurrent.TransformPosition(S->BladeBaseLocal),ETip=InitialTip;
+        Pair=c::segments(V(Base),V(Tip),V(EBase),V(ETip));BestGap=(Pair.a-Pair.b).length();
+        EnemyAxis=(ETip-EBase).GetSafeNormal();
+    }
+    if((BestGap<=Tuning.gap||High)&&!EnemyAxis.IsNearlyZero())
     {
         const FVector CurrentDir=(Tip-Base).GetSafeNormal();
         const FVector Desired=(CurrentDir-EnemyAxis*FVector::DotProduct(CurrentDir,EnemyAxis)).GetSafeNormal();
@@ -1538,18 +1560,23 @@ void ULSArmedEnemies::PreparePlayerGuard(ACharacter* Player,float DeltaSeconds)
         const FVector AdjustedStation=ReferenceHand.GetLocation()+Turn.RotateVector(UE(Pair.a)-ReferenceHand.GetLocation());
         const FVector Shift=UE(ag::limited_offset(V(UE(Pair.b)-AdjustedStation),Tuning.shift));
         FTransform Target((Turn*ReferenceHand.GetRotation()).GetNormalized(),ReferenceHand.GetLocation()+Shift,ReferenceHand.GetScale3D());
+        TArray<FLSGuardPoseCandidate> Search;FTransform Fallback=Target;
+        const double First=Forecast&&Horizon>.001?FMath::Clamp((GuardClock.time(ForecastOpen)-GuardClock.time(Phase))*B.ActiveDuration/Horizon,0.,1.):0.;
+        // For high A, build and use the high target before the generic
+        // target's clearance test. Previously the generic target could
+        // suppress the entire high pose, even though the high one was clear.
+        if(High&&Latch&&LSArmed::BuildGuardSearch(Player,Graph,Bridge->Sword->GetRelativeTransform(),Future,First,S,Search,Fallback,true))
+            Target=Fallback;
         if(LSArmed::Clear(World,Enemy,Player,Player->GetActorLocation(),Target.GetLocation()))
         {
             if(Latch)
             {
-                TArray<FLSGuardPoseCandidate> Search;FTransform Fallback=Target;
-                const double First=Horizon>.001?FMath::Clamp((GuardClock.time(ForecastOpen)-GuardClock.time(Phase))*B.ActiveDuration/Horizon,0.,1.):0.;
-                if(LSArmed::BuildGuardSearch(Player,Graph,Bridge->Sword->GetRelativeTransform(),Future,First,S,Search,Fallback,B.Graph->SteelClip()&&B.Graph->SteelClip()->GetFName()==TEXT("GS_Attack_A_Fast")))
-                    Graph->SetGuardPoseCandidates(Search,Bridge->Sword->GetRelativeTransform());
-                else Graph->SetGuardPoseCandidates({},Bridge->Sword->GetRelativeTransform());
+                if(!High)LSArmed::BuildGuardSearch(Player,Graph,Bridge->Sword->GetRelativeTransform(),Future,First,S,Search,Fallback,false);
+                Graph->SetGuardPoseCandidates(Search,Bridge->Sword->GetRelativeTransform());
                 GuardPlanEnemy=Enemy;GuardPlanSerial=B.Duel.serial;
                 GuardPlanLocal=Target.GetRelativeTransform(Mesh->GetComponentTransform());
-                UE_LOG(LogLSArmed,Log,TEXT("guard plan latched %s action=%llu"),*Enemy->GetName(),static_cast<unsigned long long>(B.Duel.serial));
+                UE_LOG(LogLSArmed,Log,TEXT("guard plan latched %s action=%llu high=%d forecast=%d candidates=%d phase=%.3f"),*Enemy->GetName(),
+                    static_cast<unsigned long long>(B.Duel.serial),int32(High),int32(Forecast),Search.Num(),Phase);
             }
             Graph->SetAdaptiveGuardTarget(Target,DeltaSeconds);
             LSTraceGuardPlan(Player,Enemy,Phase,Hand,Target,BestGap,Forecast,B.Duel.serial,LastGuardPlanTrace);
