@@ -1,4 +1,5 @@
 #include "LSArenaBridge.h"
+#include "LSArenaHud.h"
 #include "LSSwordAnimInstance.h"
 #include "LSWeaponVisualSettings.h"
 #include "LSFirstPersonSwordViewModel.h"
@@ -248,6 +249,7 @@ struct FBladeDiag
 }
 struct FLSArenaRuntime
 {
+    TWeakObjectPtr<ULSArenaHud> ArenaHud;
     SprintPreference Sprint;
     LockTracker Lock;
     TWeakObjectPtr<ACharacter> Target;
@@ -499,6 +501,7 @@ void ULSArenaBridge::Tick(float DeltaTime)
     if(State&&(!IsValid(PC)||Pawn.Get()!=C||Controller.Get()!=PC||!Living(C))){Detach();}
     if(!State){if(IsValid(PC)&&PC->IsLocalController()&&!PC->IsPaused())Attach(PC,C);return;}
     auto* VP=W->GetGameViewport();
+    ULSArenaHud::Sync(State->ArenaHud,PC,C,Technique,State->Target.Get(),DeltaTime);
     const bool Block=!AliveAndControlled()||(VP&&VP->Viewport&&!VP->Viewport->HasFocus());
     if(Block)
     {
@@ -569,6 +572,7 @@ void ULSArenaBridge::Tick(float DeltaTime)
 void ULSArenaBridge::Detach()
 {
     if(PostActorTickHandle.IsValid()){FWorldDelegates::OnWorldPostActorTick.Remove(PostActorTickHandle);PostActorTickHandle.Reset();}
+    if(State)ULSArenaHud::Stop(State->ArenaHud);
     if(State)ClearInputs();
     if(State&&State->bSwordV5&&Pawn.IsValid()&&Pawn->GetMesh()&&Cast<ULSSwordAnimInstance>(Pawn->GetMesh()->GetAnimInstance()))
         Pawn->GetMesh()->SetAnimInstanceClass(State->PreviousAnimClass.Get());
