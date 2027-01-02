@@ -14,11 +14,17 @@ Experimental / Sword Skill defaults to 250 ms minimum and 750 ms full
 40 ms above minimum. Tap discrimination stays 140 ms; timing changes apply
 only with a neutral router at ready phase, without resetting stamina.
 
-In hold-LMB mode threshold and charge fraction count from original press,
-not the later cue. The host advances the same monotonic input clock once per
-game update; timestamps are frame-quantized. No repeat/autofire, retroactive
-normal attack, buffered ineligible gesture or second cast. A skipped cue
-tick can classify a late release by elapsed time, never convert it into a tap.
+Fresh Hold LMB presses still count from the original press. A press during
+attack recovery or evade, or a hold interrupted by temporary action loss,
+waits while physically down. On the first eligible update it starts a fresh
+charge at zero without a second tap threshold. A release before that update
+does nothing. Blocked time cannot earn charge. Releasing after charging
+still requires the configured minimum. Holding never auto-fires.
+
+In this mode LMB takes over from RMB guard, including overlapping presses.
+Releasing RMB cannot fire or cancel the charge. Real edges run before the
+physical LMB check so release on the first ready frame wins. A missing press
+is recovered from the held state. A missing release cancels without casting.
 E is inert in the other modes. RMB defense uses a separate directional
 contact resolver (see PARRY-V1.md).
 
@@ -35,9 +41,9 @@ change the meaning of a held input.
 
 ## Validation
 
-Portable charge modes test: 75,770 checks passed, spanning every integer
-hold duration 0-1450 ms across eight cadences (1-2000 ms), all configurable
-boundaries, mutual-gesture suppression, mode-switch/flush/interrupt, stale
-releases and unchanged timeline cost on accepted releases. Native acceptance:
-test short LMB (<140 ms), early release, minimum/full and both views/audio;
-Apply/Back with buttons held, focus loss, attack/recovery/evade and E mode.
+Run CombatLab/run-charge-modes-tests.sh or compile CombatLab/tests/charge_modes_test.cpp
+with C++17 and CombatLab/include on the include path. In PIE hold LMB through
+normal and charged recovery, evade, and an RMB guard with overlapping releases.
+Verify one charge cue, no progress during recovery and one stamina debit on
+accepted release. Check early release, focus loss, menu rearm, short taps,
+Dedicated E and legacy chord in both camera views.
