@@ -447,7 +447,7 @@ void Sample(FLSArmedBot& B,ACharacter* Player,const FDamageCall& Call,const larp
     }
     const double T=Graph->Montage_GetPosition(Montage)/Montage->GetPlayLength();
     const double Prev=B.Duel.previous;
-    if(FMath::IsFinite(T)&&B.ActiveDuration>0.)Graph->Montage_SetPlayRate(Montage,float(Montage->GetPlayLength()/B.ActiveDuration*LSPhaseClock(B.bRetimeNormal,B.Duel.open,B.Duel.close).rate(T)));
+    if(FMath::IsFinite(T)&&B.ActiveDuration>0.)Graph->Montage_SetPlayRate(Montage,float(Montage->GetPlayLength()/B.ActiveDuration*LSPhaseClock(B.bRetimeNormal,B.Duel.open,B.Duel.close).rate_for_step(T,W->GetDeltaSeconds(),B.ActiveDuration)));
     if (!FMath::IsFinite(T) || T<Prev || T>1) { Finish(B,R,Now,false); return; }
     const FTransform A=B.LastGrip, Z=Grip(B,S);
     const FVector Start=B.LastBody, End=Enemy->GetActorLocation();

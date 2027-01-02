@@ -45,6 +45,13 @@ int main(){
         assert(h>=0.&&c.advance(p,h,1.2)<=std::min(1.,p+.249)+1e-10);
         ++retime;
     }
+    for(double duration:{.7,1.2,1.65})for(int fps:{30,60,120,240})for(double open:{.19,.21}){
+        const PhaseClock c{open,open+.15};double p=0.;
+        for(int n=0;n<int(duration*fps)-1;++n){
+            p+=c.rate_for_step(p,1./fps,duration)/fps/duration;
+            assert(std::abs(p-c.phase((n+1.)/fps/duration))<1e-10);++retime;
+        }
+    }
     std::printf("phase clock checks=%d\n",retime);
     std::printf("%d durations, %d interpolation partitions, %d refinement gates, %d trace cadence checks passed\n",timing,smoothing,refine,trace);
 }

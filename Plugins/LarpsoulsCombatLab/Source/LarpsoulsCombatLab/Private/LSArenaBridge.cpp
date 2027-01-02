@@ -1179,7 +1179,7 @@ void ULSArenaBridge::UpdateSlash(float DeltaTime)
     const double Normalized=FMath::Clamp(Position/Montage->GetPlayLength(),0.,1.);
     const auto* PaceGraph=Cast<ULSSwordAnimInstance>(Anim);
     if(PaceGraph&&PaceGraph->IsAuthored()&&!State->bSkillSwing&&State->SwingDuration>0.)
-        Anim->Montage_SetPlayRate(Montage,float(Montage->GetPlayLength()/State->SwingDuration*LSPhaseClock(true,State->ActiveOpen,State->ActiveClose).rate(Normalized)));
+        Anim->Montage_SetPlayRate(Montage,float(Montage->GetPlayLength()/State->SwingDuration*LSPhaseClock(true,State->ActiveOpen,State->ActiveClose).rate_for_step(Normalized,DeltaTime,State->SwingDuration)));
     // Read the evaluated socket directly, not an attached component that may
     // still have last frame's parent transform. Keep actual world movement.
     const FTransform Current=Sword->GetRelativeTransform()*Mesh->GetSocketTransform(S->HandSocket,RTS_World);

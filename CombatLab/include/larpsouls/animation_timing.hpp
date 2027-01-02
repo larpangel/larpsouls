@@ -33,6 +33,11 @@ struct PhaseClock {
     double advance(double p,double dt,double duration)const{
         return duration>0.?phase(time(p)+std::max(0.,dt)/duration):p;
     }
+    double rate_for_step(double p,double dt,double duration)const{
+        if(!valid()||!std::isfinite(dt)||dt<=0.||duration<=0.)return rate(p);
+        if(time(p)+dt/duration>=1.)return rate(p); // let montage finish normally
+        return (advance(p,dt,duration)-p)*duration/dt;
+    }
     double horizon(double p,double duration,double endPhase,double maxSeconds)const{
         return std::max(0.,std::min(maxSeconds,(time(std::min(endPhase,p+.249))-time(p))*duration));
     }
